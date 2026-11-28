@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>02 微架构与流水 · LLC RTL</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">LLC RTL</div>
+    <h1>Last Level Cache</h1>
+    <div class="tag">AXI5 · PIPT · Sectored</div>
+    <nav id="nav"></nav>
+  </aside>
+  <main>
+    <div class="crumb">文档 / 设计</div>
+    <h1 class="page">02 微架构与流水</h1>
+    <p class="lead">每个 bank 独立查找；缺失进入 MSHR 后回到 IDLE，与 DDR 延迟重叠。Fill 返回时优先于新请求安装数据。</p>
+
+    <h2>1. Bank 控制器</h2>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 520" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Bank FSM 主路径">
+        <rect width="1040" height="520" fill="#fffcf6"/>
+        <defs>
+          <marker id="f1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#1c1915"/></marker>
+        </defs>
+        <rect x="20" y="20" width="120" height="48" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="80" y="50" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">S_IDLE</text>
+        <line x1="140" y1="44" x2="188" y2="44" stroke="#1c1915" stroke-width="1.4" marker-end="url(#f1)"/>
+        <rect x="192" y="20" width="100" height="48" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="242" y="50" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">S_TAG</text>
+        <line x1="292" y1="44" x2="338" y2="44" stroke="#1c1915" stroke-width="1.4" marker-end="url(#f1)"/>
+        <rect x="342" y="20" width="120" height="48" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="402" y="50" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">S_DECIDE</text>
+        <text x="80" y="86" text-anchor="middle" font-size="10" fill="#5c564c" font-family="Segoe UI, sans-serif">新请求</text>
+
+        <text x="402" y="100" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">按命中类型分叉</text>
+
+        <rect x="20" y="130" width="230" height="56" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="135" y="154" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">hit read</text>
+        <text x="135" y="172" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">RD → RD_WAIT → RESP</text>
+        <rect x="270" y="130" width="230" height="56" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="385" y="154" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">hit write</text>
+        <text x="385" y="172" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">WR → [WT?] → RESP</text>
+        <rect x="520" y="130" width="230" height="56" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="635" y="154" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">hit atomic</text>
+        <text x="635" y="172" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">RD → ALU → RESP</text>
+        <rect x="770" y="130" width="250" height="56" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="895" y="154" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">sector miss</text>
+        <text x="895" y="172" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">FILL → MEM_WAIT</text>
+
+        <rect x="20" y="220" width="480" height="70" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="260" y="250" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">hard miss（tag 未命中）</text>
+        <text x="260" y="272" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Consolas, monospace">EVICT → WB_ISSUE → TAG_ALLOC → FILL_ISSUE</text>
+        <rect x="540" y="220" width="480" height="70" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="780" y="250" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">S_MEM_WAIT</text>
+        <text x="780" y="272" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">等 DDR 回包（fill / IMM），不叠发下一笔</text>
+
+        <rect x="20" y="320" width="320" height="70" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="180" y="350" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">S_INSTALL</text>
+        <text x="180" y="370" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">4 beat 写入当前 sector</text>
+        <rect x="380" y="320" width="280" height="70" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="520" y="350" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">post_wt</text>
+        <text x="520" y="370" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">WT/IMM miss：fill 后再单拍写 DDR</text>
+        <rect x="700" y="320" width="320" height="70" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="860" y="350" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">S_RESP</text>
+        <text x="860" y="370" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">组 B/R，回到 IDLE</text>
+
+        <line x1="402" y1="68" x2="135" y2="126" stroke="#1c1915" stroke-width="1.2" marker-end="url(#f1)"/>
+        <line x1="402" y1="68" x2="385" y2="126" stroke="#1c1915" stroke-width="1.2" marker-end="url(#f1)"/>
+        <line x1="402" y1="68" x2="635" y2="126" stroke="#1c1915" stroke-width="1.2" marker-end="url(#f1)"/>
+        <line x1="462" y1="44" x2="770" y2="150" stroke="#1c1915" stroke-width="1.2" marker-end="url(#f1)"/>
+        <line x1="402" y1="68" x2="260" y2="216" stroke="#b5471a" stroke-width="1.2" marker-end="url(#f1)"/>
+        <line x1="895" y1="186" x2="780" y2="216" stroke="#4a5a8a" stroke-width="1.2" marker-end="url(#f1)"/>
+        <line x1="500" y1="255" x2="540" y2="255" stroke="#4a5a8a" stroke-width="1.2" marker-end="url(#f1)"/>
+        <line x1="780" y1="290" x2="180" y2="316" stroke="#4a5a8a" stroke-width="1.2" marker-end="url(#f1)"/>
+        <line x1="340" y1="355" x2="376" y2="355" stroke="#8a6a3a" stroke-width="1.2" marker-end="url(#f1)"/>
+        <line x1="660" y1="355" x2="696" y2="355" stroke="#1f4d3a" stroke-width="1.2" marker-end="url(#f1)"/>
+
+        <text x="20" y="430" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">IDLE 上若已有 mem_rsp，优先 INSTALL，与新请求重叠 DDR 延迟。</text>
+        <text x="20" y="452" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">编码：S_IDLE=0 … S_INSTALL=12，S_RESP=13，S_MEM_WAIT=14。Tag 读 1 拍，Data SRAM 读 1 拍；命中读约 5–7 拍。</text>
+        <text x="20" y="474" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">缺失 = MSHR 分配 + DDR 往返 + 4 拍 sector 安装。后端一次一个 outstanding，故 fill 后必须进 MEM_WAIT。</text>
+      </svg>
+    </div>
+
+    <p>命中原子走 <code>S_RD_WAIT → S_ALU → S_RESP</code>。ALU 是纯组合，电路和 DC 最差路径见 <a href="05b_alu.html">05b</a>。</p>
+
+    <h2>2. 扇区状态</h2>
+    <p>每 way × set 一行元数据：</p>
+    <table>
+      <thead><tr><th>字段</th><th>含义</th></tr></thead>
+      <tbody>
+        <tr><td><code>occ</code></td><td>该 way 已被此 tag 占用（含 valid=00 的“已分配待填”）</td></tr>
+        <tr><td><code>tag</code></td><td>物理 tag</td></tr>
+        <tr><td><code>valid[1:0]</code></td><td>sector0 / sector1 有效</td></tr>
+        <tr><td><code>dirty[1:0]</code></td><td>sector0 / sector1 脏</td></tr>
+      </tbody>
+    </table>
+    <ol>
+      <li>Hard miss：选 victim → 写回脏扇区 → <code>occ=1, valid=00, tag=new</code> → 填当前 sector → <code>valid[s]=1</code>。</li>
+      <li>Sector miss：tag 命中但 <code>valid[s]=0</code> → 不替换，只填该 128B。</li>
+      <li>写命中：按 strobe 合并，<code>dirty[s]=1</code>。</li>
+    </ol>
+    <p>这就是 spec 中的 <strong>Sectored Cache / 按需填充</strong>。</p>
+
+    <h2 id="mshr">3. MSHR（Miss Status Holding Register）</h2>
+    <p>全称 <strong>Miss Status Holding Register</strong>，缺失状态保持寄存器。miss 去 DRAM 要很多拍，bank 不能傻等。MSHR 把「这笔 miss 还没填完」记下来，FSM 回到 <code>S_IDLE</code> 接着处理别的行；DDR 回包后再按记下的状态安装。</p>
+    <p>每个 bank 一组：产品 <code>NUM_MSHR=8</code>，SMOKE <code>=2</code>（<code>llc_pkg</code>）。一项是 <code>mshr_t</code>：</p>
+    <table>
+      <thead><tr><th>字段</th><th>记什么</th></tr></thead>
+      <tbody>
+        <tr><td><code>valid</code></td><td>该项占用中</td></tr>
+        <tr><td><code>req</code></td><td>原始 <code>llc_req_t</code>（地址、写数据、原子、ID/seq）</td></tr>
+        <tr><td><code>way / index / tag / sector</code></td><td>填到哪条 way、哪一行、哪个 128B</td></tr>
+        <tr><td><code>bypass / wt_only / persist_imm</code></td><td>绕过 cache / 只写穿 / IMM 等回包</td></tr>
+        <tr><td><code>line_valid / line_dirty</code></td><td>填之前那一行的 Valid/Dirty，安装时合并</td></tr>
+      </tbody>
+    </table>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 980 260" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="MSHR 重叠 miss 与锁行">
+        <rect width="980" height="260" fill="#fffcf6"/>
+        <defs>
+          <marker id="m1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#1c1915"/></marker>
+        </defs>
+        <rect x="20" y="28" width="160" height="64" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="100" y="56" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">miss 请求</text>
+        <text x="100" y="76" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">分配一项</text>
+        <rect x="240" y="28" width="220" height="64" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="350" y="56" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">发 128B fill</text>
+        <text x="350" y="76" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">cmd.mshr_idx</text>
+        <rect x="520" y="28" width="200" height="64" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="620" y="56" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">FSM → IDLE</text>
+        <text x="620" y="76" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">可查别的行</text>
+        <rect x="780" y="28" width="180" height="64" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="870" y="56" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">DDR 回包</text>
+        <text x="870" y="76" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">按 idx 安装</text>
+        <line x1="180" y1="60" x2="236" y2="60" stroke="#1c1915" stroke-width="1.3" marker-end="url(#m1)"/>
+        <line x1="460" y1="60" x2="516" y2="60" stroke="#1c1915" stroke-width="1.3" marker-end="url(#m1)"/>
+        <line x1="720" y1="60" x2="776" y2="60" stroke="#1c1915" stroke-width="1.3" marker-end="url(#m1)"/>
+        <rect x="20" y="120" width="300" height="80" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="170" y="152" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">1 重叠 miss</text>
+        <text x="170" y="176" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">不等 DDR，FSM 腾出来</text>
+        <rect x="340" y="120" width="300" height="80" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="490" y="152" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">2 锁行</text>
+        <text x="490" y="176" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">同 tag+index  stall</text>
+        <rect x="660" y="120" width="300" height="80" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="810" y="152" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">3 对回包</text>
+        <text x="810" y="176" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">rsp.mshr_idx 找回该项</text>
+        <text x="20" y="230" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">满了反压该 bank 输入 FIFO。后端一次只有 1 个 DDR outstanding：MSHR 能排队多笔 miss，不能并行多笔 fill。</text>
+        <text x="20" y="250" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">原子 RMW 也靠锁行：fill/ALU 未写完时别人进不来。验证见 07 case 19。</text>
+      </svg>
+      <p class="cap">没有 MSHR，每笔 miss 都要把 FSM 卡在 <code>S_MEM_WAIT</code> 直到 DDR 回来，别的行也查不了。</p>
+    </div>
+    <ul>
+      <li>新请求与某项 <strong>同行（同 tag+index，即同一 256B line）</strong> 时 <code>mshr_conflict</code>，不进 <code>S_TAG</code>，避免未完成填充上的 RAW/WAW。</li>
+      <li>MSHR 满（<code>mshr_full</code>）时同样不接新请求，上游 FIFO 堆满后再反压 slave。</li>
+      <li>发出去的 <code>llc_mem_cmd_t.mshr_idx</code> 原路回到 <code>mem_rsp</code>，IDLE 上优先 <code>S_INSTALL</code>。</li>
+    </ul>
+
+    <h2>4. 替换</h2>
+    <p>16 路树形伪 LRU（<code>llc_plru</code>）。优先选 <code>occ=0</code> 的空路；否则选 PLRU victim。命中与 fill 安装时更新 LRU。</p>
+
+    <h2>5. 数据阵列组织</h2>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 980 280" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="每 way 数据 SRAM 与 sector 映射">
+        <rect width="980" height="280" fill="#fffcf6"/>
+        <text x="20" y="28" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">per way SRAM · depth = 128 sets × 8 beats = 1024 · width = 256b</text>
+        <text x="20" y="50" font-size="12" fill="#5c564c" font-family="Consolas, monospace">beat_addr = {index[6:0], beat_in_line[2:0]}</text>
+        <rect x="20" y="70" width="460" height="140" rx="10" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="250" y="100" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">sector 0 · 128B</text>
+        <text x="250" y="124" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Consolas, monospace">beats 0–3</text>
+        <g font-family="Consolas, monospace" font-size="11" text-anchor="middle" fill="#5c564c">
+          <rect x="40" y="140" width="90" height="44" rx="6" fill="#fffcf6" stroke="#1f4d3a"/><text x="85" y="166">beat0</text>
+          <rect x="140" y="140" width="90" height="44" rx="6" fill="#fffcf6" stroke="#1f4d3a"/><text x="185" y="166">beat1</text>
+          <rect x="240" y="140" width="90" height="44" rx="6" fill="#fffcf6" stroke="#1f4d3a"/><text x="285" y="166">beat2</text>
+          <rect x="340" y="140" width="90" height="44" rx="6" fill="#fffcf6" stroke="#1f4d3a"/><text x="385" y="166">beat3</text>
+        </g>
+        <rect x="500" y="70" width="460" height="140" rx="10" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="730" y="100" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">sector 1 · 128B</text>
+        <text x="730" y="124" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Consolas, monospace">beats 4–7</text>
+        <g font-family="Consolas, monospace" font-size="11" text-anchor="middle" fill="#5c564c">
+          <rect x="520" y="140" width="90" height="44" rx="6" fill="#fffcf6" stroke="#4a5a8a"/><text x="565" y="166">beat4</text>
+          <rect x="620" y="140" width="90" height="44" rx="6" fill="#fffcf6" stroke="#4a5a8a"/><text x="665" y="166">beat5</text>
+          <rect x="720" y="140" width="90" height="44" rx="6" fill="#fffcf6" stroke="#4a5a8a"/><text x="765" y="166">beat6</text>
+          <rect x="820" y="140" width="90" height="44" rx="6" fill="#fffcf6" stroke="#4a5a8a"/><text x="865" y="166">beat7</text>
+        </g>
+        <text x="20" y="246" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">一条 line = 256B = 8×32B。写支持字节 strobe，便于部分 store 与原子 RMW。</text>
+      </svg>
+    </div>
+
+    <h2>6. 后端与 QoS</h2>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 980 220" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="DDR 命令三级仲裁">
+        <rect width="980" height="220" fill="#fffcf6"/>
+        <rect x="20" y="30" width="220" height="80" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="130" y="62" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">1 Writeback</text>
+        <text x="130" y="84" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">整 sector/line · 防替换死锁</text>
+        <rect x="280" y="30" width="220" height="80" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="390" y="62" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">2 Demand</text>
+        <text x="390" y="84" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">fill / bypass / WT 单拍</text>
+        <rect x="540" y="30" width="220" height="80" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="650" y="62" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">3 Lightest</text>
+        <text x="650" y="84" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">USER[0] 或 QoS=0 的 fill</text>
+        <rect x="800" y="30" width="160" height="80" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="880" y="62" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">AXI Master</text>
+        <text x="880" y="84" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">一次一笔</text>
+        <text x="250" y="74" font-size="18" fill="#8a8173" font-family="sans-serif">›</text>
+        <text x="510" y="74" font-size="18" fill="#8a8173" font-family="sans-serif">›</text>
+        <text x="770" y="74" font-size="18" fill="#8a8173" font-family="sans-serif">›</text>
+        <text x="20" y="150" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">Lightest：ARUSER[0] / AWUSER[0]，或 CSR lightest_on_qos0 且 AxQOS==0。</text>
+        <text x="20" y="174" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">后端把 lightest 映射为 AxQOS=0，demand 为 AxQOS=8。提高吞吐可改为多 outstanding，按 ID 匹配 R/B。</text>
+      </svg>
+    </div>
+
+    <h2>7. 同 ID 保序</h2>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 980 180" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="同 ID 响应重排序">
+        <rect width="980" height="180" fill="#fffcf6"/>
+        <rect x="20" y="36" width="180" height="80" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="110" y="68" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">AXI Slave</text>
+        <text x="110" y="90" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">seq = cnt[id]++</text>
+        <rect x="260" y="36" width="180" height="80" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="350" y="68" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">Banks 并行</text>
+        <text x="350" y="90" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">完成可乱序</text>
+        <rect x="500" y="36" width="220" height="80" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="610" y="68" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">llc_id_reorder</text>
+        <text x="610" y="90" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">seq == expect[id]</text>
+        <rect x="780" y="36" width="180" height="80" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="870" y="68" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">R / B</text>
+        <text x="870" y="90" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">同 ID 单调</text>
+        <text x="210" y="80" font-size="18" fill="#8a8173">›</text>
+        <text x="450" y="80" font-size="18" fill="#8a8173">›</text>
+        <text x="732" y="80" font-size="18" fill="#8a8173">›</text>
+        <text x="20" y="150" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">不同 ID 允许乱序。每 ID 序列宽 4b（最多 16 个未完成 beat / ID），全局 ROB 32 项。</text>
+      </svg>
+    </div>
+
+    <h2>8. Cross Cacheline</h2>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 980 220" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="跨扇区拆分">
+        <rect width="980" height="220" fill="#fffcf6"/>
+        <rect x="20" y="28" width="200" height="90" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="120" y="60" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">未对齐 beat</text>
+        <text x="120" y="82" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">例 8B @ 0x107C</text>
+        <rect x="280" y="28" width="200" height="90" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="380" y="60" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">llc_cross_split</text>
+        <text x="380" y="82" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">按字节切 strobe</text>
+        <rect x="540" y="16" width="200" height="54" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="640" y="48" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">访问 0 · sector A</text>
+        <rect x="540" y="78" width="200" height="54" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="640" y="110" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">访问 1 · sector B</text>
+        <rect x="780" y="28" width="180" height="90" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="870" y="60" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">合并 RDATA</text>
+        <text x="870" y="82" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">对外仍是一拍</text>
+        <text x="20" y="156" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">32B 对齐的 256b beat 不会跨 128B。窄访问落在 sector 末尾才会跨界。原子跨边界直接 SLVERR。</text>
+        <text x="20" y="180" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">长 INCR 跨多条 256B line 时，slave 按 beat 递增地址，自然打到不同 bank。</text>
+      </svg>
+    </div>
+
+    <h2>9. 复位与使能</h2>
+    <p><code>rst_n</code> 异步复位、同步释放（各 always_ff）。<code>CTRL.enable=0</code> 时所有访问走 Bypass 通路。</p>
+    <div class="pager" id="pager"></div>
+  </main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

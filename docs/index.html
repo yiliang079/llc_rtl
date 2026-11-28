@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>概述 · LLC RTL</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">LLC RTL</div>
+    <h1>Last Level Cache</h1>
+    <div class="tag">AXI5 · PIPT · Sectored</div>
+    <nav id="nav"></nav>
+  </aside>
+  <main>
+    <div class="crumb">文档 / 开始</div>
+    <h1 class="page">LLC 设计文档</h1>
+    <p class="lead">面向 DDR 的 Last Level Cache SystemVerilog IP。前后端均为 AXI5，PIPT 分 Bank 扇区缓存，支持 AXI5 / FP32 原子、同 ID 保序、Cross-Cacheline 与 QoS。五条设计目标的入门讲解见 <a href="00_why.html">00</a>。</p>
+
+    <h2>规格对照</h2>
+    <table>
+      <thead><tr><th>特性</th><th>实现</th></tr></thead>
+      <tbody>
+        <tr><td>层级</td><td>LLC，下级直连 DDR（AXI5 master）</td></tr>
+        <tr><td>地址映射</td><td>PIPT，256B line 交错分 Bank</td></tr>
+        <tr><td>容量</td><td><code>NUM_BANKS × 512KB</code>（默认 4×512KB = 2MB）</td></tr>
+        <tr><td>Line / Sector</td><td>256B line，2×128B sector，独立 Valid/Dirty</td></tr>
+        <tr><td>Miss 填充</td><td>只填充被访问的 128B sector</td></tr>
+        <tr><td>一致性</td><td>无别名；上下文切换无需 flush</td></tr>
+        <tr><td>协议</td><td>前端 AXI5 slave，后端 AXI5 master</td></tr>
+        <tr><td>原子</td><td>AXI5 ATOP + FP32 FADD/FMIN/FMAX</td></tr>
+        <tr><td>QoS</td><td>Lightest Linefill 最低优先级</td></tr>
+        <tr><td>模式</td><td>Persistence Level、Buffer Mode（APB 可配）</td></tr>
+      </tbody>
+    </table>
+
+    <h2>默认几何</h2>
+    <ul>
+      <li>AXI 数据宽度 256b（32B / beat）→ 一个 sector = 4 beats，一条 line = 8 beats</li>
+      <li>16-way，128 sets / bank</li>
+      <li>物理地址 48b，ID 8b</li>
+    </ul>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 980 150" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="默认 48-bit 物理地址位域">
+        <rect width="980" height="150" fill="#fffcf6"/>
+        <text x="20" y="24" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">PA[47:0] · 默认 NUM_BANKS=4</text>
+        <rect x="20" y="40" width="360" height="56" rx="6" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="200" y="64" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">tag</text>
+        <text x="200" y="84" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">[47:17] · 31b</text>
+        <rect x="380" y="40" width="160" height="56" rx="6" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="460" y="64" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">index</text>
+        <text x="460" y="84" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">[16:10] · 7b</text>
+        <rect x="540" y="40" width="120" height="56" rx="6" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="600" y="64" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">bank</text>
+        <text x="600" y="84" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">[9:8] · 2b</text>
+        <rect x="660" y="40" width="90" height="56" rx="6" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="705" y="64" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">sec</text>
+        <text x="705" y="84" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">[7] · 1b</text>
+        <rect x="750" y="40" width="210" height="56" rx="6" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="855" y="64" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">byte in sector</text>
+        <text x="855" y="84" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">[6:0] · 7b</text>
+        <text x="20" y="124" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">MSB ← 交错粒度是 256B line（bank 在 bit[9:8]），同一 line 的两个 128B sector 只差 bit[7]</text>
+        <text x="960" y="28" text-anchor="end" font-size="11" fill="#8a8173" font-family="Consolas, monospace">LSB →</text>
+      </svg>
+      <p class="cap">Bank 按 256B line 交错，顺序流式访问打到不同 bank。旧字符图把位宽标反了，本图与 <code>llc_pkg</code> 一致。</p>
+    </div>
+
+    <h2>仓库结构</h2>
+    <pre><code>rtl/include/llc_pkg.sv     参数、地址函数、AXI5 ATOP 编码
+rtl/*.sv                   可综合 RTL
+tb/                        无 VIP 定向冒烟与 DDR 模型
+tb_axi_vip/                新思 AXI VIP UVM TB（24 case）
+tb_axi_vip/common/         时钟产生器 clk_gen_frac（小数分频 NCO）
+docs/                      全部 HTML（设计 / 验证 / 综合，侧栏切换）
+lint/                      综合前 vlogan + SpyGlass；说明见 12
+syn/                       DC 脚本；说明见 09（缺工艺库时先跑 12）
+filelist.f                 综合/仿真文件列表
+Makefile / sim.ps1         Verilator 构建</code></pre>
+
+    <h2>仿真与综合</h2>
+    <p>无 VIP 冒烟（Verilator）：</p>
+    <pre><code>make sim</code></pre>
+    <p>Windows PowerShell：<code>.\sim.ps1</code></p>
+    <p>AXI VIP 功能集与 24 个验证点：见 <a href="07_verification.html">07 验证计划</a>。本次 VIP TB 全部报错与修复过程：<a href="10_debug_archive.html">10 Debug 存档</a>。综合前检查：<a href="12_lint.html#dash">12 看板</a>。Design Compiler：<a href="09_synthesis.html#dash">09 看板</a>（7T SVT SMOKE）。时钟树：<a href="13_cts.html#dash">13 CTS</a>。布线过程：<a href="14_route.html#dash">14 布线</a>。签核时序：<a href="15_pt.html#dash">15 PrimeTime</a>。</p>
+    <div class="kpi-grid kpi-mini">
+      <a class="kpi pass" href="12_lint.html#dash">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="12" fill="#1f4d3a"/><path d="M8 14.5l4 4 8-9" fill="none" stroke="#e4efe6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <div class="kpi-body"><div class="num">结构通过</div><div class="lab">vlogan 16/16 · Fatal 0 · 组合环 0</div></div>
+      </a>
+      <a class="kpi warn" href="12_lint.html#latch">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M14 4l12 20H2L14 4z" fill="none" stroke="#6a5200" stroke-width="2" stroke-linejoin="round"/><path d="M14 12v6" stroke="#6a5200" stroke-width="2" stroke-linecap="round"/><circle cx="14" cy="21" r="1.2" fill="#6a5200"/></svg>
+        <div class="kpi-body"><div class="num">2 latch</div><div class="lab">SpyGlass 怀疑；DC 未推断 latch</div></div>
+      </a>
+      <a class="kpi mute" href="12_lint.html#dash">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="9" fill="none" stroke="#8a6a3a" stroke-width="2"/><path d="M14 8v6l4 2" stroke="#8a6a3a" stroke-width="2" stroke-linecap="round"/></svg>
+        <div class="kpi-body"><div class="num">171 warn</div><div class="lab">一半是 W415a 风格，不必清零</div></div>
+      </a>
+      <a class="kpi pass" href="09_synthesis.html#dash">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><rect x="5" y="8" width="18" height="14" rx="2" fill="none" stroke="#1f4d3a" stroke-width="2"/><path d="M9 8V6h10v2" stroke="#1f4d3a" stroke-width="2"/></svg>
+        <div class="kpi-body"><div class="num">7T SVT</div><div class="lab">TSMC 28HPC+ · TT setup / FF hold</div></div>
+      </a>
+    </div>
+    <div class="kpi-grid kpi-mini">
+      <a class="kpi pass" href="09_synthesis.html#dash">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="12" fill="none" stroke="#1f4d3a" stroke-width="2"/><path d="M8 14.5l4 4 8-9" fill="none" stroke="#1f4d3a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <div class="kpi-body"><div class="num">DC 跑通</div><div class="lab">SMOKE + 7T SVT · 481 s · 19.9k FF</div></div>
+      </a>
+      <a class="kpi pass" href="09_synthesis.html#dash">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M6 18h16M8 18V8h12v10" fill="none" stroke="#1f4d3a" stroke-width="2"/><path d="M8 14h12" stroke="#1f4d3a" stroke-width="2"/></svg>
+        <div class="kpi-body"><div class="num">setup 0.00</div><div class="lab">TT 贴边 MET · 非 SS 签核</div></div>
+      </a>
+      <a class="kpi warn" href="09_synthesis.html#dash">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M14 4l12 20H2L14 4z" fill="none" stroke="#6a5200" stroke-width="2" stroke-linejoin="round"/><path d="M14 12v6" stroke="#6a5200" stroke-width="2" stroke-linecap="round"/><circle cx="14" cy="21" r="1.2" fill="#6a5200"/></svg>
+        <div class="kpi-body"><div class="num">hold −0.04</div><div class="lab">19 583 条，CTS 前正常</div></div>
+      </a>
+      <a class="kpi pass" href="09_synthesis.html#dash">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><rect x="5" y="8" width="18" height="14" rx="2" fill="none" stroke="#1f4d3a" stroke-width="2"/><path d="M10 13h8M10 17h5" stroke="#1f4d3a" stroke-width="1.6"/></svg>
+        <div class="kpi-body"><div class="num">65 561 µm²</div><div class="lab">stdcell · SRAM 黑盒未计入</div></div>
+      </a>
+    </div>
+    <div class="kpi-grid kpi-mini">
+      <a class="kpi pass" href="13_cts.html#dash">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="12" fill="none" stroke="#1f4d3a" stroke-width="2"/><path d="M8 14.5l4 4 8-9" fill="none" stroke="#1f4d3a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <div class="kpi-body"><div class="num">9 级树</div><div class="lab">1071 repeater · 19.9k sink</div></div>
+      </a>
+      <a class="kpi warn" href="13_cts.html#dash">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M14 4l12 20H2L14 4z" fill="none" stroke="#6a5200" stroke-width="2" stroke-linejoin="round"/><path d="M14 12v6" stroke="#6a5200" stroke-width="2" stroke-linecap="round"/><circle cx="14" cy="21" r="1.2" fill="#6a5200"/></svg>
+        <div class="kpi-body"><div class="num">skew 0.26</div><div class="lab">TT ns · 目标 50 ps</div></div>
+      </a>
+      <a class="kpi warn" href="13_cts.html#dash">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M6 18h16M8 18V8h12v10" fill="none" stroke="#6a5200" stroke-width="2"/><path d="M8 14h12" stroke="#6a5200" stroke-width="2"/></svg>
+        <div class="kpi-body"><div class="num">setup −0.01</div><div class="lab">TT 3 条 · 几乎贴边</div></div>
+      </a>
+      <a class="kpi warn" href="13_cts.html#dash">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M6 10h16M8 10v10h12V10" fill="none" stroke="#6a5200" stroke-width="2"/><path d="M8 14h12" stroke="#6a5200" stroke-width="2"/></svg>
+        <div class="kpi-body"><div class="num">hold −0.14</div><div class="lab">CTS 起点 · 14 已收到 −0.01</div></div>
+      </a>
+    </div>
+    <div class="kpi-grid kpi-mini">
+      <a class="kpi pass" href="14_route.html#dash">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="12" fill="none" stroke="#1f4d3a" stroke-width="2"/><path d="M8 14.5l4 4 8-9" fill="none" stroke="#1f4d3a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <div class="kpi-body"><div class="num">时钟已布</div><div class="lab">M3–M6 · 1072/1073 网</div></div>
+      </a>
+      <a class="kpi warn" href="14_route.html#hold">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M14 4l12 20H2L14 4z" fill="none" stroke="#6a5200" stroke-width="2" stroke-linejoin="round"/><path d="M14 12v6" stroke="#6a5200" stroke-width="2" stroke-linecap="round"/><circle cx="14" cy="21" r="1.2" fill="#6a5200"/></svg>
+        <div class="kpi-body"><div class="num">hold −0.01</div><div class="lab">final_opto · 03 仍 −0.01 / 100</div></div>
+      </a>
+      <a class="kpi warn" href="14_route.html#dash">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M6 18h16M8 18V8h12v10" fill="none" stroke="#6a5200" stroke-width="2"/><path d="M8 14h12" stroke="#6a5200" stroke-width="2"/></svg>
+        <div class="kpi-body"><div class="num">setup −0.11</div><div class="lab">真线后 · 263 条</div></div>
+      </a>
+      <a class="kpi warn" href="15_pt.html#dash">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M6 18h16M8 18V8h12v10" fill="none" stroke="#6a5200" stroke-width="2"/><path d="M8 14h12" stroke="#6a5200" stroke-width="2"/></svg>
+        <div class="kpi-body"><div class="num">PT −0.11</div><div class="lab">TT setup · 与 ICC2 对齐 · SDF 已写</div></div>
+      </a>
+    </div>
+
+    <h2>文档目录</h2>
+    <div class="cards">
+      <a class="card" href="00_why.html"><strong>00 设计目标</strong><span>没写过 cache 也能看懂的五条：bank / 扇区 / 256B / PIPT / 原子</span></a>
+      <a class="card" href="00_perf.html"><strong>00b 性能怎么测</strong><span>VIP perf_status 第一版：复用 22 ns · Bypass 32 ns · 1.45×</span></a>
+      <a class="card" href="00_workload.html"><strong>00c 业务负载</strong><span>从 gem5 五份 lab 借鉴：分块 / STREAM / 编译器 / 抽迹</span></a>
+      <a class="card" href="01_architecture.html"><strong>01 总体架构</strong><span>系统位置、数据通路、写策略与容量</span></a>
+      <a class="card" href="02_microarchitecture.html"><strong>02 微架构与流水</strong><span>Bank FSM、MSHR、PLRU、QoS</span></a>
+      <a class="card" href="03_interface.html"><strong>03 接口信号</strong><span>AXI5 slave/master 与 APB</span></a>
+      <a class="card" href="04_address_mapping.html"><strong>04 地址映射</strong><span>PIPT 位域与 bank 交错</span></a>
+      <a class="card" href="05_protocol_atomics.html"><strong>05 协议与原子</strong><span>ATOP、FP32、同 ID 保序</span></a>
+      <a class="card" href="05b_alu.html"><strong>05b ALU 电路</strong><span>架构图 · 76 级关键路径</span></a>
+      <a class="card" href="06_programming_model.html"><strong>06 编程模型</strong><span>APB CSR 与软件流程</span></a>
+      <a class="card" href="07_verification.html"><strong>07 验证计划</strong><span>框图、scoreboard、24 case 激励、后仿</span></a>
+      <a class="card" href="24_gls_timing_risk.html"><strong>24 后仿时序风险</strong><span>Async / False / MCP → clk_gen 26–33</span></a>
+      <a class="card" href="23_formal.html"><strong>23 Formal / Jasper</strong><span>适合 formal 的点 · 七个 unit 套件 · 怎么跑</span></a>
+      <a class="card" href="22_gate_io_delay.html"><strong>22 IO delay 抽取</strong><span>门级延时图 · 为什么握手对齐 · BVALID 案例</span></a>
+      <a class="card" href="11_clk_gen.html"><strong>11 时钟产生器</strong><span>小数分频 NCO、占空比/抖动、1 GHz 波形</span></a>
+      <a class="card" href="10_debug_archive.html"><strong>10 Debug 存档</strong><span>VIP TB 全量报错：原因、流程图、改前/改后</span></a>
+      <a class="card" href="08_integration.html"><strong>08 SoC 集成</strong><span>例化、综合、参数约束</span></a>
+      <a class="card" href="12_lint.html#dash"><strong>12 综合前检查</strong><span>看板：图标 + 数字，vlogan / SpyGlass 本次结果</span></a>
+      <a class="card" href="09_synthesis.html#dash"><strong>09 DC 综合</strong><span>看板：7T SVT WNS 0.00 / 65.6k µm²，2 ns 与 PVT</span></a>
+      <a class="card" href="13_cts.html#dash"><strong>13 CTS 时钟树</strong><span>9 级 / skew 0.26 ns · setup −0.01 · hold −0.14</span></a>
+      <a class="card" href="14_route.html#incr"><strong>14 布线过程</strong><span>第一次布完 · 增量 route_opt 是什么</span></a>
+      <a class="card" href="15_pt.html#viz"><strong>15 PrimeTime</strong><span>setup −0.11 · hold −0.01 · 报告可视化</span></a>
+      <a class="card" href="16_sram_macro.html"><strong>16 SRAM 宏接入</strong><span>DC setup 0.00 · 无 lc_shell · LEF NDM</span></a>
+      <a class="card" href="17_place_tsram.html"><strong>17 Place 宏版</strong><span>16 颗 2×8 · clk setup +0.06</span></a>
+      <a class="card" href="18_cts_tsram.html"><strong>18 CTS 宏版</strong><span>10 级 / 1053 buf · skew 0.21</span></a>
+      <a class="card" href="19_route_tsram.html"><strong>19 布线 宏版</strong><span>clk −0.02 · hold −0.01 · 2866 DRC</span></a>
+      <a class="card" href="20_pt_tsram.html"><strong>20 PT 宏版</strong><span>clk setup −0.03 · hold −0.02</span></a>
+      <a class="card" href="21_incr_route_tsram.html"><strong>21 增量 route_opt</strong><span>ICC2 clk 0.00 · PT −0.01 · 另拷 incr 库</span></a>
+    </div>
+
+    <div class="note">APB 复位后 <code>CTRL=1</code>（cache 使能、write-back、Normal buffer）。寄存器细节见 <a href="06_programming_model.html">编程模型</a>。</div>
+    <div class="pager" id="pager"></div>
+  </main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

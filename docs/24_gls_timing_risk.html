@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>24 后仿时序风险 · LLC RTL</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">LLC RTL</div>
+    <h1>Last Level Cache</h1>
+    <div class="tag">AXI5 · PIPT · Sectored</div>
+    <nav id="nav"></nav>
+  </aside>
+  <main>
+    <div class="crumb">文档 / 验证</div>
+    <h1 class="page">24 后仿时序风险 · Async / False / MCP</h1>
+    <p class="lead">后仿不是把 01–25 再跑一遍。对照 STA exception、复位约束和时钟产生器，补 STA/RTL 之间的盲区。本 IP <strong>单时钟</strong>，没有片内 CDC；面试稿里的异步/假路径/多周期，映射到 <code>clk_gen_frac</code>、<code>set_false_path -from rst_n</code>、CSR 工作期配置和 IMM/ALU 窗口。</p>
+    <div class="jump">
+      <a href="#map">风险怎么映射</a>
+      <a href="#clk">时钟产生器</a>
+      <a href="#cases">26–33</a>
+      <a href="#run">怎么跑</a>
+    </div>
+
+    <h2 id="map">1. 稿里的三类路径 → 本 IP</h2>
+    <table>
+      <thead><tr><th>稿</th><th>本 IP 实际有什么</th><th>GLS 怎么打</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>Async</td>
+          <td>没有第二时钟域。外部沿相对 SDF 的「相位」靠周期抖动、停钟再启、复位相对 clk 的偏移。</td>
+          <td>28 周期抖动；29 停钟；33 按 T/8 再启；30 异步 <code>rst_n</code></td>
+        </tr>
+        <tr>
+          <td>False Path</td>
+          <td>SDC 只有 <code>set_false_path -from rst_n</code>。CSR <code>PERSIST</code>/<code>BUFMODE</code> 当工作期静态配置。</td>
+          <td>30 时钟中间拉复位；31 在 outstanding 附近切模式</td>
+        </tr>
+        <tr>
+          <td>Multicycle Path</td>
+          <td>没有 <code>set_multicycle_path</code>。IMM 要等 DDR 才回 BRESP；ALU 是单拍但 76 级组合。</td>
+          <td>32 IMM 必须先见 DDR 写；背靠背 AtomicAdd；26 在 500 MHz 打 ALU</td>
+        </tr>
+        <tr>
+          <td>Clock mux / ICG</td>
+          <td>片内无 mux。TB 用 <code>clk_gen_if.enable</code> 停/启，占空比改脉宽。</td>
+          <td>27 占空比 + mode2；29 <code>gate_off</code></td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="note">数字 GLS 不能证亚稳态，也不能穷尽连续相位。本套 case 验证协议还在、数据守恒、复位后 tag 空、停钟能恢复。主签核仍是 STA + 约束 review。</div>
+    <p>后仿不要超 STA 周期。P&amp;R 是 2.00 ns，case 里 <code>apply_clk(500_000_000)</code>。更高频只适合 RTL 探路，GATE=1 会变成真实 setup 失败。</p>
+
+    <h2 id="clk">2. 一律走 <code>clk_gen_frac</code></h2>
+    <p><code>tb_top</code> 把 <code>clk_gen_if</code> 塞进 config_db。<code>llc_gls_base</code> 取出后调用：</p>
+    <ul>
+      <li><code>apply_clk(hz, duty, jit, mode)</code> → <code>clk_vif.apply</code>。FINE_EDGE 每个输出周期重采样。</li>
+      <li><code>clk_gate(t)</code> → <code>gate_off</code>、<code>#t</code>、<code>gate_on</code>。只在 AXI/APB 空闲时用。</li>
+      <li>mode 0 关抖动；1 改周期（setup/相位）；2 改占空比（hold/脉宽）。</li>
+    </ul>
+    <p>plusarg <code>+CLK_FREQ_HZ</code> 只设初始值。26–33 在 <code>test_body</code> 里再 apply，避免「以为测了抖动、实际还是干净 50%」。</p>
+
+    <h2 id="cases">3. Path → case</h2>
+    <table>
+      <thead><tr><th>ID</th><th>TEST</th><th>风险</th><th>激励</th><th>Pass</th></tr></thead>
+      <tbody>
+        <tr><td>26</td><td><code>llc_test_26_gls_setup_hf</code></td><td>max-delay / 最高频 setup</td><td>500 MHz、无抖动；命中 + AtomicAdd + 256B burst</td><td>读回正确，无 X/卡死</td></tr>
+        <tr><td>27</td><td><code>llc_test_27_gls_hold_duty</code></td><td>min-delay / hold</td><td>duty 35%；再 65% + jitter mode2 5%；CSR + 命中 + ALU</td><td>INFO/数据正确</td></tr>
+        <tr><td>28</td><td><code>llc_test_28_gls_period_jitter</code></td><td>周期抖动 ≈ 相位扫</td><td>mode1 ±8%；写读 + outstanding collect + ALU</td><td>功能不变，允许延迟抖</td></tr>
+        <tr><td>29</td><td><code>llc_test_29_gls_clk_stop</code></td><td>ICG / 停钟</td><td>写后停 20 ns 再读；再停 5 ns 后 ALU</td><td>停钟前数据还在，恢复后新事务完成</td></tr>
+        <tr><td>30</td><td><code>llc_test_30_gls_rst_false_path</code></td><td><code>rst_n</code> false path</td><td>posedge 后再 <code>#700ps</code> 拉低；检查 tag 空</td><td>复位后读是 miss，不是 WB 脏值</td></tr>
+        <tr><td>31</td><td><code>llc_test_31_gls_cfg_false_path</code></td><td>静态配置假设失效</td><td>WB 写后切 WT；再切 Bypass 覆盖同一地址</td><td>Bypass 读到新值，随后 NORMAL 仍可用</td></tr>
+        <tr><td>32</td><td><code>llc_test_32_gls_mcp_imm_alu</code></td><td>N 拍提交窗口</td><td>IMM 写必须先出现 DDR AW；再背靠背 ADD</td><td>BRESP 前 <code>ddr_wr</code> 已加；读回 init+2</td></tr>
+        <tr><td>33</td><td><code>llc_test_33_gls_phase_sweep</code></td><td>初相位 0…7T/8</td><td>停钟，等 0/250/500/1000/1750 ps，启钟后各写一条</td><td>五条都对；再开周期抖动打 ALU</td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="run">4. 怎么跑</h2>
+    <pre><code>source setup.sh
+cd tb_axi_vip
+make TEST=llc_test_26_gls_setup_hf sim          # RTL
+make GATE=1 TEST=llc_test_26_gls_setup_hf sim   # 后仿 + TT SDF
+make GATE=1 gate-gls                            # 26–33
+# 仓库根：make vip-gls</code></pre>
+    <p>变量仍是大写 <code>TEST=</code>。时钟不要用 plusarg 改到 1 GHz 再跑 GATE。抖动/停钟/扫相位比定向长，底座超时 40 ms。</p>
+    <p>相关：<a href="11_clk_gen.html">11 时钟产生器</a> · <a href="07_verification.html#gate">07 后仿</a> · <a href="22_gate_io_delay.html">22 IO delay</a> · <a href="syn/dc/constraints.tcl">DC SDC</a></p>
+
+    <div class="pager" id="pager"></div>
+  </main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

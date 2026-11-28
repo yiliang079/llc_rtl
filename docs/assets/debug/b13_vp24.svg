@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 280" width="980" height="280" role="img" aria-label="VP24 encoding">
+  <rect width="980" height="280" fill="#fffcf6"/>
+  <style>
+    .t { font-family: Segoe UI, PingFang SC, Noto Sans SC, Microsoft YaHei, sans-serif; }
+    .m { font-family: Consolas, Sarasa Mono SC, monospace; }
+  </style>
+
+  <text x="20" y="28" font-size="15" font-weight="700" class="t">VP24 误报：S_RESP 实际编码 13，断言写成 ≤12</text>
+  <rect x="40" y="70" width="900" height="56" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+  <text x="490" y="104" text-anchor="middle" font-size="13" class="m">S_IDLE=0  TAG=1 … INSTALL=12  RESP=13  (后来 MEM_WAIT=14)</text>
+  <rect x="80" y="160" width="240" height="70" rx="10" fill="#f8d8d8" stroke="#b5471a" stroke-width="1.5"/>
+  <text x="200.0" y="191.0" text-anchor="middle" font-size="14" font-weight="700" class="t">SVA 旧条件</text>
+<text x="200.0" y="211.0" text-anchor="middle" font-size="12" fill="#5c564c" class="t">state &lt;= 4'd12</text>
+  <rect x="370" y="160" width="240" height="70" rx="10" fill="#f8e6dc" stroke="#b5471a" stroke-width="1.5"/>
+  <text x="490.0" y="191.0" text-anchor="middle" font-size="14" font-weight="700" class="t">合法 S_RESP</text>
+<text x="490.0" y="211.0" text-anchor="middle" font-size="12" fill="#5c564c" class="t">state == 13</text>
+  <rect x="660" y="160" width="240" height="70" rx="10" fill="#f8d8d8" stroke="#b5471a" stroke-width="1.5"/>
+  <text x="780.0" y="191.0" text-anchor="middle" font-size="14" font-weight="700" class="t">日志</text>
+<text x="780.0" y="211.0" text-anchor="middle" font-size="12" fill="#5c564c" class="t">illegal state=13 / 0</text>
+  <text x="490" y="260" text-anchor="middle" font-size="13" fill="#1f4d3a" class="t">修复：上界改为 13，再随 S_MEM_WAIT 扩到 14；打印用 $sampled(state)</text>
+
+</svg>

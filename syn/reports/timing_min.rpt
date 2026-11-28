@@ -1,0 +1,635 @@
+ 
+****************************************
+Report : timing
+        -path full
+        -delay min
+        -max_paths 10
+Design : llc_top
+Version: V-2023.12-SP1
+Date   : Sun Sep 20 17:29:58 2026
+****************************************
+
+ # A fanout number of 1000 was used for high fanout net computations.
+
+Operating Conditions: ffg0p88v0c   Library: tcbn28hpcplusbwp7t40p140ffg0p88v0c
+Wire Load Model Mode: segmented
+
+  Startpoint: g_bank_0__u_rfifo/count_reg_2_
+              (rising edge-triggered flip-flop clocked by clk)
+  Endpoint: g_bank_0__u_rfifo/count_reg_2_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: min
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_rr_arb_00000001_2
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_1
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_plru_00000002_00000010_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_data_array_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_tag_array_0    ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW87_DEPTH8_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW87_DEPTH8_1
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_axi_master_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_mem_arb_0      ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_3
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_bank_0         ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW372_DEPTH4_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_id_reorder_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_csr_0          ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+
+  Point                                                   Incr       Path
+  --------------------------------------------------------------------------
+  clock clk (rise edge)                                   0.00       0.00
+  clock network delay (ideal)                             0.00       0.00
+  g_bank_0__u_rfifo/count_reg_2_/CP (DFCNQD1BWP7T40P140)
+                                                          0.00 #     0.00 r
+  g_bank_0__u_rfifo/count_reg_2_/Q (DFCNQD1BWP7T40P140)
+                                                          0.07       0.07 r
+  g_bank_0__u_rfifo/U3375/ZN (OAI32D1BWP7T40P140)         0.01       0.08 f
+  g_bank_0__u_rfifo/count_reg_2_/D (DFCNQD1BWP7T40P140)
+                                                          0.00       0.08 f
+  data arrival time                                                  0.08
+
+  clock clk (rise edge)                                   0.00       0.00
+  clock network delay (ideal)                             0.00       0.00
+  clock uncertainty                                       0.10       0.10
+  g_bank_0__u_rfifo/count_reg_2_/CP (DFCNQD1BWP7T40P140)
+                                                          0.00       0.10 r
+  library hold time                                       0.02       0.12
+  data required time                                                 0.12
+  --------------------------------------------------------------------------
+  data required time                                                 0.12
+  data arrival time                                                 -0.08
+  --------------------------------------------------------------------------
+  slack (VIOLATED)                                                  -0.04
+
+
+  Startpoint: u_slv/r_addr_reg_47_
+              (rising edge-triggered flip-flop clocked by clk)
+  Endpoint: u_slv/r_addr_reg_47_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: min
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_rr_arb_00000001_2
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_1
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_plru_00000002_00000010_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_data_array_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_tag_array_0    ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW87_DEPTH8_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW87_DEPTH8_1
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_axi_master_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_mem_arb_0      ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_3
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_bank_0         ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW372_DEPTH4_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_id_reorder_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_csr_0          ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+
+  Point                                                   Incr       Path
+  --------------------------------------------------------------------------
+  clock clk (rise edge)                                   0.00       0.00
+  clock network delay (ideal)                             0.00       0.00
+  u_slv/r_addr_reg_47_/CP (DFCNQD1BWP7T40P140)            0.00 #     0.00 r
+  u_slv/r_addr_reg_47_/Q (DFCNQD1BWP7T40P140)             0.07       0.07 r
+  u_slv/U2921/ZN (MUX2ND1BWP7T40P140)                     0.01       0.08 f
+  u_slv/r_addr_reg_47_/D (DFCNQD1BWP7T40P140)             0.00       0.08 f
+  data arrival time                                                  0.08
+
+  clock clk (rise edge)                                   0.00       0.00
+  clock network delay (ideal)                             0.00       0.00
+  clock uncertainty                                       0.10       0.10
+  u_slv/r_addr_reg_47_/CP (DFCNQD1BWP7T40P140)            0.00       0.10 r
+  library hold time                                       0.02       0.12
+  data required time                                                 0.12
+  --------------------------------------------------------------------------
+  data required time                                                 0.12
+  data arrival time                                                 -0.08
+  --------------------------------------------------------------------------
+  slack (VIOLATED)                                                  -0.04
+
+
+  Startpoint: g_bank_0__u_rfifo/rptr_reg_1_
+              (rising edge-triggered flip-flop clocked by clk)
+  Endpoint: g_bank_0__u_rfifo/rptr_reg_1_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: min
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_rr_arb_00000001_2
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_1
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_plru_00000002_00000010_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_data_array_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_tag_array_0    ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW87_DEPTH8_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW87_DEPTH8_1
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_axi_master_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_mem_arb_0      ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_3
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_bank_0         ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW372_DEPTH4_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_id_reorder_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_csr_0          ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+
+  Point                                                   Incr       Path
+  --------------------------------------------------------------------------
+  clock clk (rise edge)                                   0.00       0.00
+  clock network delay (ideal)                             0.00       0.00
+  g_bank_0__u_rfifo/rptr_reg_1_/CP (DFCNQD1BWP7T40P140)
+                                                          0.00 #     0.00 r
+  g_bank_0__u_rfifo/rptr_reg_1_/Q (DFCNQD1BWP7T40P140)
+                                                          0.07       0.07 r
+  g_bank_0__u_rfifo/U252/ZN (MUX2ND1BWP7T40P140)          0.01       0.08 f
+  g_bank_0__u_rfifo/rptr_reg_1_/D (DFCNQD1BWP7T40P140)
+                                                          0.00       0.08 f
+  data arrival time                                                  0.08
+
+  clock clk (rise edge)                                   0.00       0.00
+  clock network delay (ideal)                             0.00       0.00
+  clock uncertainty                                       0.10       0.10
+  g_bank_0__u_rfifo/rptr_reg_1_/CP (DFCNQD1BWP7T40P140)
+                                                          0.00       0.10 r
+  library hold time                                       0.02       0.12
+  data required time                                                 0.12
+  --------------------------------------------------------------------------
+  data required time                                                 0.12
+  data arrival time                                                 -0.08
+  --------------------------------------------------------------------------
+  slack (VIOLATED)                                                  -0.04
+
+
+  Startpoint: u_slv/u_aw_f/count_reg_3_
+              (rising edge-triggered flip-flop clocked by clk)
+  Endpoint: u_slv/u_aw_f/count_reg_3_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: min
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_rr_arb_00000001_2
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_1
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_plru_00000002_00000010_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_data_array_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_tag_array_0    ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW87_DEPTH8_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW87_DEPTH8_1
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_axi_master_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_mem_arb_0      ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_3
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_bank_0         ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW372_DEPTH4_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_id_reorder_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_csr_0          ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+
+  Point                                                   Incr       Path
+  --------------------------------------------------------------------------
+  clock clk (rise edge)                                   0.00       0.00
+  clock network delay (ideal)                             0.00       0.00
+  u_slv/u_aw_f/count_reg_3_/CP (DFCNQD1BWP7T40P140)       0.00 #     0.00 r
+  u_slv/u_aw_f/count_reg_3_/Q (DFCNQD1BWP7T40P140)        0.07       0.07 r
+  u_slv/u_aw_f/U1242/ZN (OAI32D1BWP7T40P140)              0.02       0.08 f
+  u_slv/u_aw_f/count_reg_3_/D (DFCNQD1BWP7T40P140)        0.00       0.08 f
+  data arrival time                                                  0.08
+
+  clock clk (rise edge)                                   0.00       0.00
+  clock network delay (ideal)                             0.00       0.00
+  clock uncertainty                                       0.10       0.10
+  u_slv/u_aw_f/count_reg_3_/CP (DFCNQD1BWP7T40P140)       0.00       0.10 r
+  library hold time                                       0.02       0.12
+  data required time                                                 0.12
+  --------------------------------------------------------------------------
+  data required time                                                 0.12
+  data arrival time                                                 -0.08
+  --------------------------------------------------------------------------
+  slack (VIOLATED)                                                  -0.04
+
+
+  Startpoint: u_slv/u_ar_f/count_reg_3_
+              (rising edge-triggered flip-flop clocked by clk)
+  Endpoint: u_slv/u_ar_f/count_reg_3_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: min
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_rr_arb_00000001_2
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_1
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_plru_00000002_00000010_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_data_array_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_tag_array_0    ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW87_DEPTH8_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW87_DEPTH8_1
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_axi_master_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_mem_arb_0      ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_3
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_bank_0         ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW372_DEPTH4_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_id_reorder_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_csr_0          ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+
+  Point                                                   Incr       Path
+  --------------------------------------------------------------------------
+  clock clk (rise edge)                                   0.00       0.00
+  clock network delay (ideal)                             0.00       0.00
+  u_slv/u_ar_f/count_reg_3_/CP (DFCNQD1BWP7T40P140)       0.00 #     0.00 r
+  u_slv/u_ar_f/count_reg_3_/Q (DFCNQD1BWP7T40P140)        0.07       0.07 r
+  u_slv/u_ar_f/U1119/ZN (OAI32D1BWP7T40P140)              0.02       0.08 f
+  u_slv/u_ar_f/count_reg_3_/D (DFCNQD1BWP7T40P140)        0.00       0.08 f
+  data arrival time                                                  0.08
+
+  clock clk (rise edge)                                   0.00       0.00
+  clock network delay (ideal)                             0.00       0.00
+  clock uncertainty                                       0.10       0.10
+  u_slv/u_ar_f/count_reg_3_/CP (DFCNQD1BWP7T40P140)       0.00       0.10 r
+  library hold time                                       0.02       0.12
+  data required time                                                 0.12
+  --------------------------------------------------------------------------
+  data required time                                                 0.12
+  data arrival time                                                 -0.08
+  --------------------------------------------------------------------------
+  slack (VIOLATED)                                                  -0.04
+
+
+  Startpoint: g_bank_0__u_bank/u_tag/meta_reg_0__0__4_
+              (rising edge-triggered flip-flop clocked by clk)
+  Endpoint: g_bank_0__u_bank/u_tag/meta_reg_0__0__4_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: min
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_rr_arb_00000001_2
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_1
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_plru_00000002_00000010_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_data_array_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_tag_array_0    ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW87_DEPTH8_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW87_DEPTH8_1
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_axi_master_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_mem_arb_0      ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_3
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_bank_0         ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW372_DEPTH4_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_id_reorder_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_csr_0          ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+
+  Point                                                   Incr       Path
+  --------------------------------------------------------------------------
+  clock clk (rise edge)                                   0.00       0.00
+  clock network delay (ideal)                             0.00       0.00
+  g_bank_0__u_bank/u_tag/meta_reg_0__0__4_/CP (DFCNQD1BWP7T40P140)
+                                                          0.00 #     0.00 r
+  g_bank_0__u_bank/u_tag/meta_reg_0__0__4_/Q (DFCNQD1BWP7T40P140)
+                                                          0.07       0.07 f
+  g_bank_0__u_bank/u_tag/U1124/Z (OR2D1BWP7T40P140)       0.02       0.09 f
+  g_bank_0__u_bank/u_tag/meta_reg_0__0__4_/D (DFCNQD1BWP7T40P140)
+                                                          0.00       0.09 f
+  data arrival time                                                  0.09
+
+  clock clk (rise edge)                                   0.00       0.00
+  clock network delay (ideal)                             0.00       0.00
+  clock uncertainty                                       0.10       0.10
+  g_bank_0__u_bank/u_tag/meta_reg_0__0__4_/CP (DFCNQD1BWP7T40P140)
+                                                          0.00       0.10 r
+  library hold time                                       0.02       0.12
+  data required time                                                 0.12
+  --------------------------------------------------------------------------
+  data required time                                                 0.12
+  data arrival time                                                 -0.09
+  --------------------------------------------------------------------------
+  slack (VIOLATED)                                                  -0.04
+
+
+  Startpoint: g_bank_0__u_bank/u_tag/meta_reg_0__1__4_
+              (rising edge-triggered flip-flop clocked by clk)
+  Endpoint: g_bank_0__u_bank/u_tag/meta_reg_0__1__4_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: min
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_rr_arb_00000001_2
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_1
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_plru_00000002_00000010_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_data_array_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_tag_array_0    ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW87_DEPTH8_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW87_DEPTH8_1
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_axi_master_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_mem_arb_0      ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_3
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_bank_0         ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW372_DEPTH4_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_id_reorder_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_csr_0          ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+
+  Point                                                   Incr       Path
+  --------------------------------------------------------------------------
+  clock clk (rise edge)                                   0.00       0.00
+  clock network delay (ideal)                             0.00       0.00
+  g_bank_0__u_bank/u_tag/meta_reg_0__1__4_/CP (DFCNQD1BWP7T40P140)
+                                                          0.00 #     0.00 r
+  g_bank_0__u_bank/u_tag/meta_reg_0__1__4_/Q (DFCNQD1BWP7T40P140)
+                                                          0.07       0.07 f
+  g_bank_0__u_bank/u_tag/U106/Z (OR2D1BWP7T40P140)        0.02       0.09 f
+  g_bank_0__u_bank/u_tag/meta_reg_0__1__4_/D (DFCNQD1BWP7T40P140)
+                                                          0.00       0.09 f
+  data arrival time                                                  0.09
+
+  clock clk (rise edge)                                   0.00       0.00
+  clock network delay (ideal)                             0.00       0.00
+  clock uncertainty                                       0.10       0.10
+  g_bank_0__u_bank/u_tag/meta_reg_0__1__4_/CP (DFCNQD1BWP7T40P140)
+                                                          0.00       0.10 r
+  library hold time                                       0.02       0.12
+  data required time                                                 0.12
+  --------------------------------------------------------------------------
+  data required time                                                 0.12
+  data arrival time                                                 -0.09
+  --------------------------------------------------------------------------
+  slack (VIOLATED)                                                  -0.04
+
+
+  Startpoint: g_bank_0__u_bank/u_tag/meta_reg_0__2__4_
+              (rising edge-triggered flip-flop clocked by clk)
+  Endpoint: g_bank_0__u_bank/u_tag/meta_reg_0__2__4_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: min
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_rr_arb_00000001_2
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_1
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_plru_00000002_00000010_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_data_array_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_tag_array_0    ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW87_DEPTH8_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW87_DEPTH8_1
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_axi_master_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_mem_arb_0      ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_3
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_bank_0         ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW372_DEPTH4_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_id_reorder_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_csr_0          ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+
+  Point                                                   Incr       Path
+  --------------------------------------------------------------------------
+  clock clk (rise edge)                                   0.00       0.00
+  clock network delay (ideal)                             0.00       0.00
+  g_bank_0__u_bank/u_tag/meta_reg_0__2__4_/CP (DFCNQD1BWP7T40P140)
+                                                          0.00 #     0.00 r
+  g_bank_0__u_bank/u_tag/meta_reg_0__2__4_/Q (DFCNQD1BWP7T40P140)
+                                                          0.07       0.07 f
+  g_bank_0__u_bank/u_tag/U1212/Z (OR2D1BWP7T40P140)       0.02       0.09 f
+  g_bank_0__u_bank/u_tag/meta_reg_0__2__4_/D (DFCNQD1BWP7T40P140)
+                                                          0.00       0.09 f
+  data arrival time                                                  0.09
+
+  clock clk (rise edge)                                   0.00       0.00
+  clock network delay (ideal)                             0.00       0.00
+  clock uncertainty                                       0.10       0.10
+  g_bank_0__u_bank/u_tag/meta_reg_0__2__4_/CP (DFCNQD1BWP7T40P140)
+                                                          0.00       0.10 r
+  library hold time                                       0.02       0.12
+  data required time                                                 0.12
+  --------------------------------------------------------------------------
+  data required time                                                 0.12
+  data arrival time                                                 -0.09
+  --------------------------------------------------------------------------
+  slack (VIOLATED)                                                  -0.04
+
+
+  Startpoint: g_bank_0__u_bank/u_tag/meta_reg_0__6__4_
+              (rising edge-triggered flip-flop clocked by clk)
+  Endpoint: g_bank_0__u_bank/u_tag/meta_reg_0__6__4_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: min
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_rr_arb_00000001_2
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_1
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_plru_00000002_00000010_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_data_array_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_tag_array_0    ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW87_DEPTH8_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW87_DEPTH8_1
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_axi_master_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_mem_arb_0      ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_3
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_bank_0         ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW372_DEPTH4_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_id_reorder_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_csr_0          ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+
+  Point                                                   Incr       Path
+  --------------------------------------------------------------------------
+  clock clk (rise edge)                                   0.00       0.00
+  clock network delay (ideal)                             0.00       0.00
+  g_bank_0__u_bank/u_tag/meta_reg_0__6__4_/CP (DFCNQD1BWP7T40P140)
+                                                          0.00 #     0.00 r
+  g_bank_0__u_bank/u_tag/meta_reg_0__6__4_/Q (DFCNQD1BWP7T40P140)
+                                                          0.07       0.07 f
+  g_bank_0__u_bank/u_tag/U102/Z (OR2D1BWP7T40P140)        0.02       0.09 f
+  g_bank_0__u_bank/u_tag/meta_reg_0__6__4_/D (DFCNQD1BWP7T40P140)
+                                                          0.00       0.09 f
+  data arrival time                                                  0.09
+
+  clock clk (rise edge)                                   0.00       0.00
+  clock network delay (ideal)                             0.00       0.00
+  clock uncertainty                                       0.10       0.10
+  g_bank_0__u_bank/u_tag/meta_reg_0__6__4_/CP (DFCNQD1BWP7T40P140)
+                                                          0.00       0.10 r
+  library hold time                                       0.02       0.12
+  data required time                                                 0.12
+  --------------------------------------------------------------------------
+  data required time                                                 0.12
+  data arrival time                                                 -0.09
+  --------------------------------------------------------------------------
+  slack (VIOLATED)                                                  -0.04
+
+
+  Startpoint: g_bank_0__u_bank/u_tag/meta_reg_0__7__4_
+              (rising edge-triggered flip-flop clocked by clk)
+  Endpoint: g_bank_0__u_bank/u_tag/meta_reg_0__7__4_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: min
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_rr_arb_00000001_2
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_1
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_plru_00000002_00000010_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_data_array_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_tag_array_0    ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW87_DEPTH8_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW87_DEPTH8_1
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_axi_master_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_mem_arb_0      ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_rr_arb_00000001_3
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_bank_0         ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_fifo_DW372_DEPTH4_0
+                     ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_id_reorder_0   ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+  llc_csr_0          ZeroWireload          tcbn28hpcplusbwp7t40p140ffg0p88v0c
+
+  Point                                                   Incr       Path
+  --------------------------------------------------------------------------
+  clock clk (rise edge)                                   0.00       0.00
+  clock network delay (ideal)                             0.00       0.00
+  g_bank_0__u_bank/u_tag/meta_reg_0__7__4_/CP (DFCNQD1BWP7T40P140)
+                                                          0.00 #     0.00 r
+  g_bank_0__u_bank/u_tag/meta_reg_0__7__4_/Q (DFCNQD1BWP7T40P140)
+                                                          0.07       0.07 f
+  g_bank_0__u_bank/u_tag/U101/Z (OR2D1BWP7T40P140)        0.02       0.09 f
+  g_bank_0__u_bank/u_tag/meta_reg_0__7__4_/D (DFCNQD1BWP7T40P140)
+                                                          0.00       0.09 f
+  data arrival time                                                  0.09
+
+  clock clk (rise edge)                                   0.00       0.00
+  clock network delay (ideal)                             0.00       0.00
+  clock uncertainty                                       0.10       0.10
+  g_bank_0__u_bank/u_tag/meta_reg_0__7__4_/CP (DFCNQD1BWP7T40P140)
+                                                          0.00       0.10 r
+  library hold time                                       0.02       0.12
+  data required time                                                 0.12
+  --------------------------------------------------------------------------
+  data required time                                                 0.12
+  data arrival time                                                 -0.09
+  --------------------------------------------------------------------------
+  slack (VIOLATED)                                                  -0.04
+
+
+1

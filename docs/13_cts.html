@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>13 CTS 时钟树 · LLC RTL</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">LLC RTL</div>
+    <h1>Last Level Cache</h1>
+    <div class="tag">AXI5 · PIPT · Sectored</div>
+    <nav id="nav"></nav>
+  </aside>
+  <main>
+    <div class="crumb">文档 / 综合</div>
+    <h1 class="page">13 Clock Tree Synthesis</h1>
+    <p class="lead">CTS 全称 <strong>Clock Tree Synthesis</strong>，时钟树综合。DC 把时钟当成理想沿；真正驱动约 2 万个 FF 要在 ICC2 里插缓冲、长成树。本页说明原理，以及本 IP SMOKE 第一次 CTS 的看板。</p>
+    <div class="jump">
+      <a href="#dash">本次看板</a>
+      <a href="#what">CTS 是什么</a>
+      <a href="#why">和 DC 的差别</a>
+      <a href="#metrics">WNS / TNS / skew</a>
+      <a href="#rpt">报告怎么看</a>
+      <a href="#hold">为什么 hold 要等 CTS</a>
+      <a href="#run">怎么跑</a>
+      <a href="#route">下一步布线</a>
+      <a href="#limit">这次不是签核</a>
+    </div>
+
+    <h2 id="dash">本次看板 · 2026-09-21</h2>
+    <p style="color:var(--muted);font-size:13px;margin:0 0 8px">ICC2 U-2022.12-SP5 · SMOKE <code>mapped.v</code> · 7T SVT TT/FF · TLU+ · <code>place_pins</code> 1555 端子 · 墙钟 909 s · 原始 <code>syn/icc/reports/</code></p>
+    <div class="verdict" style="background:#fffbeb;border-color:#e0c86a" id="verdict">
+      <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M14 4l12 20H2L14 4z" fill="#6a5200"/><path d="M14 12v6" stroke="#fff4c8" stroke-width="2.2" stroke-linecap="round"/><circle cx="14" cy="21.2" r="1.2" fill="#fff4c8"/></svg>
+      <div>
+        <strong>树长出来了：9 级 · 1071 repeater，skew 还偏大</strong>
+        <span><code>clk</code> 已有底边端子（约 54×0 µm）。<code>clock_opt -from build_clock</code> 插了 271 buf + 840 inv。
+        TT global skew <strong>0.26 ns</strong>（脚本目标 50 ps，工具实际按 ~0.30 ns 收）。
+        建立只剩 3 条、WNS −0.01；hold 变成 −0.14，因为捕获沿比发射沿晚约 180 ps。还没做 hold 修复、也没布时钟线。</span>
+      </div>
+    </div>
+    <div class="kpi-grid" id="kpis">
+      <div class="kpi pass">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M6 16l5 5 11-12" fill="none" stroke="#1f4d3a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="14" cy="14" r="12" fill="none" stroke="#1f4d3a" stroke-width="2"/></svg>
+        <div class="kpi-body"><div class="num">9 级 / 1071 buf</div><div class="lab">19 872 sink · 时钟面积 424 µm²</div></div>
+      </div>
+      <div class="kpi warn">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M14 4l12 20H2L14 4z" fill="none" stroke="#6a5200" stroke-width="2" stroke-linejoin="round"/><path d="M14 12v6" stroke="#6a5200" stroke-width="2" stroke-linecap="round"/><circle cx="14" cy="21" r="1.2" fill="#6a5200"/></svg>
+        <div class="kpi-body"><div class="num">skew 0.26 ns</div><div class="lab">TT · latency 0.09–0.35 · 目标 50 ps</div></div>
+      </div>
+      <div class="kpi warn">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M6 18h16M8 18V8h12v10" fill="none" stroke="#6a5200" stroke-width="2"/><path d="M8 14h12" stroke="#6a5200" stroke-width="2"/></svg>
+        <div class="kpi-body"><div class="num">setup −0.01 ns</div><div class="lab">TT · 3 条 · 路径 1.91 ns / 78 级</div></div>
+      </div>
+      <div class="kpi warn">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M6 10h16M8 10v10h12V10" fill="none" stroke="#6a5200" stroke-width="2"/><path d="M8 14h12" stroke="#6a5200" stroke-width="2"/></svg>
+        <div class="kpi-body"><div class="num">hold −0.14 ns</div><div class="lab">FF · 17 301 条 · 捕获沿偏晚</div></div>
+      </div>
+    </div>
+
+    <table>
+      <thead><tr><th></th><th>DC（理想时钟）</th><th>上次（无 pin）</th><th>本次（有 pin + 树）</th></tr></thead>
+      <tbody>
+        <tr><td>setup WNS / TNS / 条数</td><td>0.00 / 0 / 0</td><td>−0.02 / −0.39 / 69</td><td>−0.01 ns / −0.01 / 3</td></tr>
+        <tr><td>hold WNS / TNS / 条数</td><td>−0.04 / — / 19 583</td><td>−0.03 / −292 / 17 837</td><td>−0.14 ns / −261 / 17 301</td></tr>
+        <tr><td>时钟 latency min–max</td><td>0</td><td>0</td><td>TT 0.09–0.35 ns（中位 0.19）</td></tr>
+        <tr><td>global skew</td><td>uncertainty 0.10</td><td>0（没树）</td><td>TT 0.26 · FF 0.27</td></tr>
+        <tr><td>repeater / 级数</td><td>—</td><td>0 / 1 级星形</td><td>1071 / 9 级</td></tr>
+        <tr><td>面积</td><td>65 561 µm²</td><td>75 190</td><td>76 036 µm²（SRAM 占位 4 234）</td></tr>
+        <tr><td>叶单元 / FF</td><td>~81k / 19.9k</td><td>85 017 / 19 872</td><td>88 154 / 19 872 · 宏 × 2</td></tr>
+      </tbody>
+    </table>
+    <p style="color:var(--muted);font-size:13px;margin:8px 0 0">建立变好：捕获沿晚到，相当于给 ALU 多了一点周期。hold 变差：同一条短路径上发射 0.17、捕获 0.35，数据 0.16 ns 就到，库 hold + uncertainty 0.12，所以 −0.14。收 hold 要 <code>clock_opt</code> 继续做到 route / 插 delay，不是再长一层树。</p>
+
+    <h2 id="what">CTS 全称与要解决的事</h2>
+    <p><strong>CTS = Clock Tree Synthesis</strong>，时钟树综合。综合（DC）阶段的时钟是理想的：<code>create_clock</code> 之后，工具假定每个触发器的时钟沿同一时刻到达，延迟为 0。DC 里的 <code>set_dont_touch_network clk</code> 就是在说：现在别给时钟乱插 buffer，留给后端做树。</p>
+    <p>真正芯片上，一个 <code>clk</code> 端口要驱动大约 2 万个 FF。一根金属线拉 2 万个时钟脚，电容极大，边沿会糊掉，而且近处的 FF 先收到沿、远处的后收到——这就是 <strong>clock skew（时钟偏差）</strong>。CTS 要做的事：</p>
+    <ol>
+      <li>从时钟根出发，插入缓冲器，长成一棵（或几棵）树</li>
+      <li>让各 FF 的时钟沿尽量同时到达（把 skew 压到几十 ps 量级）</li>
+      <li>让时钟边沿够陡（transition），满足库的 max transition</li>
+      <li>尽量控制时钟功耗（时钟每个周期都跳，往往是动态功耗大户）</li>
+    </ol>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 160" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="从 RTL 到 CTS">
+        <rect width="1040" height="160" fill="#fffcf6"/>
+        <rect x="12" y="28" width="150" height="80" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="87" y="60" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">1 RTL</text>
+        <text x="87" y="82" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">仿真 / lint</text>
+        <rect x="180" y="28" width="150" height="80" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="255" y="60" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">2 DC</text>
+        <text x="255" y="82" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">理想时钟 · 09</text>
+        <rect x="348" y="28" width="170" height="80" rx="8" fill="#f8e6dc" stroke="#b5471a" stroke-width="1.7"/>
+        <text x="433" y="60" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">3 布局 + CTS</text>
+        <text x="433" y="82" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">本页 · ICC2</text>
+        <rect x="536" y="28" width="150" height="80" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="611" y="60" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">4 布线</text>
+        <text x="611" y="82" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">信号线 RC</text>
+        <rect x="704" y="28" width="150" height="80" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="779" y="60" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">5 STA</text>
+        <text x="779" y="82" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">真实 RC 签核</text>
+        <rect x="872" y="28" width="150" height="80" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="947" y="60" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">6 流片</text>
+        <text x="947" y="82" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">GDS</text>
+      </svg>
+    </div>
+
+    <h2 id="why">和 DC 理想时钟差在哪</h2>
+    <p>做完 CTS 之后，时钟不再是理想的。STA 要用 <strong>传播时钟</strong>（propagated clock）：每条路径的 launch 和 capture 都带真实时钟延迟。</p>
+    <table>
+      <thead><tr><th></th><th>DC（理想时钟）</th><th>CTS 之后</th></tr></thead>
+      <tbody>
+        <tr><td>时钟到 FF 的延迟</td><td>全是 0</td><td>几百 ps，各点不同</td></tr>
+        <tr><td>skew</td><td>用 uncertainty 0.10 ns 糊过去</td><td>可以量出 max−min latency</td></tr>
+        <tr><td>建立 setup</td><td>本 IP TT 上 WNS 0.00</td><td>capture 晚到会松一点，早到会更紧</td></tr>
+        <tr><td>保持 hold</td><td>短路径几乎全违例（−0.04 ns × 约 2 万条）</td><td>树插 delay / 缓冲后才该开始收</td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="metrics">WNS、TNS、skew 是什么</h2>
+    <p>后端时序报告里的数字，都是在回答同一件事：<strong>数据有没有在对的时刻到达</strong>。先分清三条时间线：</p>
+    <ul>
+      <li><strong>发射沿 launch</strong>：起点 FF 的时钟脚 <code>CP</code> 收到沿，Q 才翻。</li>
+      <li><strong>数据到达 arrival</strong>：组合逻辑走完，终点 FF 的 D 脚上的值稳定下来。</li>
+      <li><strong>捕获沿 capture</strong>：终点 FF 的 <code>CP</code> 收到沿，把 D 采进 Q。</li>
+    </ul>
+    <p>CTS 之后每条沿都带真实时钟树延迟（<strong>latency</strong>）。本 IP 这次 TT 上最短 0.09 ns、最长 0.35 ns。两个 FF 的 latency 之差就是这条路径上的 <strong>skew</strong>。</p>
+
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 220" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="setup 与 hold">
+        <rect width="1040" height="220" fill="#fffcf6"/>
+        <text x="20" y="28" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">建立 setup（要赶上下一个捕获沿）</text>
+        <line x1="40" y1="70" x2="500" y2="70" stroke="#8a6a3a" stroke-width="1.4"/>
+        <line x1="80" y1="58" x2="80" y2="82" stroke="#1f4d3a" stroke-width="2"/>
+        <text x="80" y="52" text-anchor="middle" font-size="11" fill="#1f4d3a" font-family="Segoe UI, sans-serif">launch</text>
+        <line x1="430" y1="58" x2="430" y2="82" stroke="#b5471a" stroke-width="2"/>
+        <text x="430" y="52" text-anchor="middle" font-size="11" fill="#b5471a" font-family="Segoe UI, sans-serif">capture+1</text>
+        <path d="M80 100 H400" fill="none" stroke="#4a5a8a" stroke-width="2"/>
+        <polygon points="400,94 414,100 400,106" fill="#4a5a8a"/>
+        <text x="240" y="118" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">数据路径 ≤ 周期 − setup − unc ± skew</text>
+        <text x="20" y="148" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">保持 hold（不能比当前捕获沿更早翻）</text>
+        <line x1="540" y1="190" x2="1000" y2="190" stroke="#8a6a3a" stroke-width="1.4"/>
+        <line x1="600" y1="178" x2="600" y2="202" stroke="#1f4d3a" stroke-width="2"/>
+        <text x="600" y="172" text-anchor="middle" font-size="11" fill="#1f4d3a" font-family="Segoe UI, sans-serif">launch</text>
+        <line x1="720" y1="178" x2="720" y2="202" stroke="#b5471a" stroke-width="2"/>
+        <text x="720" y="172" text-anchor="middle" font-size="11" fill="#b5471a" font-family="Segoe UI, sans-serif">capture（同一拍）</text>
+        <path d="M600 210 H690" fill="none" stroke="#4a5a8a" stroke-width="2"/>
+        <text x="800" y="210" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">数据必须晚于 capture + hold</text>
+      </svg>
+    </div>
+
+    <h3>Slack（余量）</h3>
+    <p><strong>slack = 要求时刻 − 到达时刻</strong>（建立用这条；保持是到达 − 要求，报告里仍印成一个有符号的 slack）。正数 = 过了（MET），负数 = 违例（VIOLATED），绝对值是差多少纳秒。</p>
+    <div class="budget">建立 setup（本 IP 周期 2.00 ns）
+  要求 = 周期 + 捕获时钟延迟 − uncertainty − 库 setup
+  到达 = 发射时钟延迟 + 数据路径
+  slack  = 要求 − 到达
+
+保持 hold（同一拍，没有 +周期）
+  要求 = 捕获时钟延迟 + uncertainty + 库 hold
+  到达 = 发射时钟延迟 + 最短数据路径
+  slack  = 到达 − 要求
+</div>
+
+    <h3>WNS / TNS / NVP</h3>
+    <table>
+      <thead><tr><th>名字</th><th>全称</th><th>看什么</th><th>本次 clk 组</th></tr></thead>
+      <tbody>
+        <tr><td><strong>WNS</strong></td><td>Worst Negative Slack</td><td>最差那条路径的 slack。≥0 这一组过了；负得越多越急。</td><td>setup −0.01 · hold −0.14</td></tr>
+        <tr><td><strong>TNS</strong></td><td>Total Negative Slack</td><td>所有违例 slack 加起来。衡量“修起来有多大”。一条 −1.0 和一百条 −0.01 的 TNS 一样，修法完全不同。</td><td>setup −0.01 · hold −261</td></tr>
+        <tr><td><strong>NVP</strong></td><td>Number of Violating Paths</td><td>违例条数。qor 里叫 <code>No. of Violating Paths</code> / <code>No. of Hold Violations</code>。</td><td>setup 3 · hold 17 301</td></tr>
+      </tbody>
+    </table>
+    <p>本次建立：WNS −0.01、TNS −0.01、3 条 → 几乎贴边，修 3 条或接受 10 ps。本次保持：WNS −0.14、TNS −261、1.7 万条 → 不是一两条短路径，是整棵树的 skew 形态（捕获普遍比发射晚）叠上 uncertainty 0.10。</p>
+    <p>qor 里同一组数字的别名：setup 用 <code>Critical Path Slack</code> / <code>Total Negative Slack</code>；hold 用 <code>Worst Hold Violation</code> / <code>Total Hold Violation</code>（WHV / THV）。</p>
+
+    <h3>Latency 与 skew</h3>
+    <table>
+      <thead><tr><th>名字</th><th>含义</th><th>本次 TT</th></tr></thead>
+      <tbody>
+        <tr><td>clock latency</td><td>从 <code>clk</code> 端口走到某个 FF 的 <code>CP</code> 的延迟</td><td>min 0.09 · 中位 0.19 · max 0.35 ns</td></tr>
+        <tr><td><strong>global skew</strong></td><td>同一时钟下 max latency − min latency。整棵树最不平衡的两端。</td><td>0.26 ns（= 0.35 − 0.09）</td></tr>
+        <tr><td>local skew</td><td>有数据关系的一对 FF 之间的 latency 差。真正吃建立/保持预算的是这个，不是 global。</td><td>hold 最差那条约 0.18 ns（0.35 − 0.17）</td></tr>
+        <tr><td>uncertainty</td><td>SDC 里预留的抖动/余量，STA 当额外惩罚。CTS 前用它代替未知 skew。</td><td>本 IP 0.10 ns，还在</td></tr>
+      </tbody>
+    </table>
+    <p>skew 本身不叫违例。它改的是建立和保持的预算：</p>
+    <ul>
+      <li>捕获比发射<strong>晚</strong>（正 skew）：建立变松、保持变紧。本次就是这样，所以 setup 从 −0.02/69 条收到 −0.01/3 条，hold 从 −0.03 掉到 −0.14。</li>
+      <li>捕获比发射<strong>早</strong>：建立变紧、保持变松。</li>
+    </ul>
+    <div class="note">脚本目标 skew 50 ps，工具 summary 里 Target Skew 是 0.30 ns。本次 global 0.26 落在工具目标内、远大于 50 ps。看 <code>clock_latency.rpt</code> 的 Target Skew 列，不要只看 <code>defaults.tcl</code> 里的 0.050。</div>
+
+    <h3>本次建立 / 保持各拆一次</h3>
+    <p>建立最差路径（<code>timing_setup.rpt</code> 第一条，ALU → <code>u_mst/cmd_reg_beat_data__22_</code>）：</p>
+    <div class="budget">发射时钟  0.22
+数据路径  2.13 − 0.22 = 1.91     ← qor 的 Critical Path Length
+到达      2.13
+周期      2.00
+捕获时钟  0.23
+uncertainty −0.10
+库 setup  −0.01
+要求      2.12
+slack     2.12 − 2.13 = −0.01    ← WNS
+</div>
+    <p>保持最差路径（<code>timing_hold.rpt</code> 第一条，<code>cur_reg_wdata__238_</code> → <code>cmd_reg_beat_data__238_</code>）：</p>
+    <div class="budget">发射时钟  0.17
+最短数据  0.33 − 0.17 = 0.16
+到达      0.33
+捕获时钟  0.35                 ← 比发射晚 0.18，hold 吃亏
+uncertainty  0.10
+库 hold      0.02
+要求      0.47
+slack     0.33 − 0.47 = −0.14   ← WNS
+</div>
+    <p>这条保持路径数据只要 0.16 ns，本身不算慢；违例来自「捕获晚 0.18 + uncertainty 0.10 + 库 0.02」。收 hold 是平衡树或给短数据插 delay，不是改 ALU。</p>
+
+    <h2 id="rpt">CTS 报告怎么看</h2>
+    <p>原始文件在 <code>syn/icc/reports/</code>。建议按这个顺序，不要一上来打开 2.8 MB 的 <code>clock_tree.rpt</code>。</p>
+    <div class="flow">
+      <div><strong>1</strong> <code>qor.rpt</code> — 先看 WNS / TNS / 条数，确认看的是 <code>Path Group clk</code> + <code>func_tt</code>（setup）/ <code>func_ff</code>（hold）</div>
+      <div><strong>2</strong> <code>clock_qor.rpt</code> — 树有没有长出来：Sinks、Levels、Repeater Count、Global Skew</div>
+      <div><strong>3</strong> <code>clock_latency.rpt</code> — min / max / median latency，以及最远、最近的那些 FF 名字</div>
+      <div><strong>4</strong> <code>timing_setup.rpt</code> / <code>timing_hold.rpt</code> — 用上面的公式对最差 1 条把数字加回去</div>
+      <div><strong>5</strong> <code>violations.rpt</code> — 违例名单；<code>clock_tree.rpt</code> 只在怀疑某条枝时再搜</div>
+    </div>
+
+    <h3>1. <code>qor.rpt</code> — 时序总表</h3>
+    <p>ICC2 按 <strong>scenario × path group</strong> 切开。本流程 <code>func_tt</code> 只做建立，<code>func_ff</code> 只做保持。真正要盯的是组名 <code>clk</code>（FF→FF）。<code>**in2reg**</code> / <code>**reg2out**</code> 是没 pin 约束的 IO 路径，slack 再好看也不代表核内时序。</p>
+    <pre><code>Scenario           'func_tt'
+Timing Path Group  'clk'
+----------------------------------------
+Levels of Logic:                     78      ← 组合级数
+Critical Path Length:              1.91      ← 数据路径（不含时钟）
+Critical Path Slack:              -0.01      ← setup WNS
+Critical Path Clk Period:          2.00
+Total Negative Slack:             -0.01      ← setup TNS
+No. of Violating Paths:               3      ← NVP
+
+Scenario           'func_ff'
+Timing Path Group  'clk'
+----------------------------------------
+Worst Hold Violation:             -0.14      ← hold WNS
+Total Hold Violation:           -261.20      ← hold TNS
+No. of Hold Violations:           17301</code></pre>
+    <p>同一份文件下半是面积和 DRC：本次叶单元 88 154、面积 76 036 µm²、Max Trans 236 / Max Cap 50。qor 里 <code>CT Buf/Inv Cell Count: 0</code> 是统计口径问题，<strong>不要拿它判断树长没长</strong>，以 <code>clock_qor.rpt</code> 的 Repeater Count 为准。</p>
+
+    <h3>2. <code>clock_qor.rpt</code> — 树的体检表</h3>
+    <p>一行时钟、两角（ff / tt）各一张。本次 TT：</p>
+    <table>
+      <thead><tr><th>列</th><th>意思</th><th>本次</th><th>怎么判断</th></tr></thead>
+      <tbody>
+        <tr><td>Sinks</td><td>树上的时钟脚（FF 的 CP 等）</td><td>19 872</td><td>应约等于 FF 数。若接近 0 或等于「一根网拉全部」，树没长。</td></tr>
+        <tr><td>Levels</td><td>根到叶子的缓冲级数</td><td>9</td><td>上次无 pin 是 1。2 万 sink、fanout 32，9 级量级正常。</td></tr>
+        <tr><td>Clock Repeater Count / Area</td><td>插入的时钟 buf/inv 个数和面积</td><td>1071 / 424 µm²</td><td>上次是 1 / 0.69。面积相对 76k 核很小。</td></tr>
+        <tr><td>Max Latency</td><td>最慢的那个 sink</td><td>0.35 ns</td><td>吃建立预算的一端。</td></tr>
+        <tr><td>Global Skew</td><td>max−min latency</td><td>0.26 ns</td><td>对 50 ps 目标还大；对工具 0.30 目标刚好进。</td></tr>
+        <tr><td>Trans / Cap DRC</td><td>时钟网上 max transition / capacitance 违例</td><td>TT 0 / 0</td><td>非 0 说明叶子驱动不够或线太长。</td></tr>
+        <tr><td>Wire Length</td><td>时钟估计线长</td><td>49 944 µm</td><td>~50 mm，SMOKE 核上的时钟骨架。</td></tr>
+      </tbody>
+    </table>
+    <p>Attrs 列 <code>M,D</code> = Master clock + Default skew group。本设计没有 generated clock。</p>
+
+    <h3>3. <code>clock_latency.rpt</code> — 谁最早、谁最晚</h3>
+    <p>Summary 多了 Min / Median / Std Dev。本次 TT：0.09 / 0.19 / 0.02，分布不宽，但两端差 260 ps。Details 里 <code>L</code> 是最大 latency 的 sink（这次全是 <code>u_mst/cmd_reg_beat_data__*</code>），<code>S</code> 是最小（<code>u_mst/cap_reg_*</code>、<code>rsp_q_reg_*</code>）。同一模块里一部分 0.36、一部分 0.09，正是 hold 最差路径「发射早、捕获晚」的来源。</p>
+    <p><code>clock_skew.rpt</code> 这次几乎没用：<code>report_clock_qor -type skew</code> 不是合法类型，脚本退回 <code>report_clock_timing -type skew</code>，只印了一对 pin。看 skew 用 latency 表的 Global Skew，或自己用 max−min。</p>
+
+    <h3>4. <code>timing_setup.rpt</code> / <code>timing_hold.rpt</code> — 路径怎么读</h3>
+    <p>每条路径两段：上面从 startpoint 累加到 <code>data arrival time</code>，下面从捕获沿算 <code>data required time</code>，最后一行 slack。</p>
+    <ul>
+      <li>抬头：<code>Path Type: max</code> = 建立，<code>min</code> = 保持；<code>Corner: tt/ff</code>；<code>clock network delay (propagated)</code> 必须是非 0，否则还在理想时钟。</li>
+      <li>中间每一行：<code>Incr</code> 是这一级增量，<code>Path</code> 是累计。单元名 <code>BWP7T40P140</code> 是 7T SVT；<code>ZCTS*</code> / <code>CKBD</code> / <code>CKND</code> 出现在时钟网上才是树缓冲，出现在数据网上是 place_opt 的高扇出缓冲。</li>
+      <li>末尾 <code>slack (MET)</code> / <code>slack (VIOLATED)</code>。建立报告会把到达印成负数再和要求相加，例如 <code>2.12 + (−2.13) = −0.01</code>。</li>
+    </ul>
+    <p>读一条建立：先看两个 <code>clock network delay</code>（发射 vs 捕获），再看数据累计是否逼近 2 ns。读一条保持：两个时钟延迟差多少，数据 Incr 加起来是否只有一两级门。</p>
+
+    <h3>5. <code>clock_tree.rpt</code> — 树的形状（按需）</h3>
+    <p>缩进就是树。本次根在 <code>clk</code> 端口 <code>(53.90, 0.17)</code>，扇出 2，不再是 19873。下一层是 <code>ZCTSINV_*</code>（<code>CKND12</code>），再往下 <code>ZCTSBUF_*</code>，叶子标 <code>[SINK PIN]</code>。文件 2.8 MB，用搜索：</p>
+    <pre><code>grep 'SINK PIN' syn/icc/reports/clock_tree.rpt | wc -l    # 应接近 19872
+head -n 40 syn/icc/reports/clock_tree.rpt                 # 看根和前几级</code></pre>
+    <p>名字带 <code>ZCTS</code> 的网/单元是 CTS 插的。若根仍是 <code>[Fanout: 19873]</code> 且下面直接全是 <code>SINK PIN</code>，就是没长树（上一版看板）。</p>
+
+    <h3>6. 其它文件</h3>
+    <table>
+      <thead><tr><th>文件</th><th>用途</th></tr></thead>
+      <tbody>
+        <tr><td><code>violations.rpt</code></td><td>建立违例名单在 <code>late_timing</code>。本次 3 条都在 <code>u_mst/cmd_reg_beat_data__*</code>。</td></tr>
+        <tr><td><code>pin_placement.rpt</code></td><td>本次是空的（<code>DPPA-268</code>）。改看日志 <code>Number of pins created: 1555</code> 和 <code>clock_tree.rpt</code> 根坐标。</td></tr>
+        <tr><td><code>syn/icc/netlist/llc_top.cts.v</code></td><td>带 <code>ZCTS*</code> 的网表，11 MB。</td></tr>
+        <tr><td><code>syn/icc/logs/cts.log</code></td><td>搜 <code>Added .* Repeaters</code>、<code>Place-opt command complete</code>、<code>NEX-020</code>。</td></tr>
+      </tbody>
+    </table>
+    <div class="ok">过关口诀：qor 的 <code>clk</code> 组 setup WNS≥0；clock_qor 的 Levels≥2 且 Repeater Count 上千；timing 里 <code>clock network delay (propagated)</code> 不是 0。hold 本次故意没修，TNS −261 不算 CTS 失败。</div>
+
+    <h2 id="hold">为什么 DC 的 hold 先不用改 RTL</h2>
+    <p>理想时钟下，FF→FF 最短路径到达约 0.08 ns，要求 0.12 ns（uncertainty 0.10 + 库 hold 0.02），所以 −0.04 ns。条数约等于触发器个数。CTS 插完时钟缓冲，数据路径相对时钟会“晚一点到”，hold 才能收。复位网 <code>rst_n</code> 扇出 1.7 万是同类问题（复位树），本次 SMOKE 不做。</p>
+    <p>建立关键路径是另一回事：76 级 ALU 已经把 2.00 ns 用尽。CTS 的 skew 只会再切这块预算，<strong>不能指望 CTS 把 500 MHz ALU 变轻松</strong>。PVT / 抖动的讨论见 <a href="09_synthesis.html#pvt">09 抖动与 PVT</a>。</p>
+
+    <h2 id="run">怎么跑（本仓库）</h2>
+    <p>先有 DC 网表。在仓库根目录：</p>
+    <pre><code>source setup.sh
+bash syn/scripts/run_dc.sh          # 若还没有 mapped.v
+bash syn/scripts/run_cts.sh</code></pre>
+    <p>本机 ICC 经典版没有 Galaxy-ICC，脚本走 <code>icc2_shell</code>（DC 自带 U-2022.12-SP5）。NDM 已在 <code>/home/ray/ic/cell_lib/ndm/</code>。TLU+ typical/rcbest 在 <code>cell_lib/tlup/</code>，<code>run_cts.tcl</code> 会 <code>read_parasitic_tech</code>。之后：读 DC <code>mapped.v</code> → floorplan → <code>place_opt</code> → <code>clock_opt -from build_clock -to build_clock</code>。</p>
+    <p>旋钮：<code>syn/icc/defaults.tcl</code>。与 DC 对齐：clk 2.00 ns、核利用率 0.70、目标 skew 50 ps、时钟缓冲 <code>CKBD*</code> / <code>CKND*</code>、TT setup / FF hold。SRAM 两个 way 用 <code>syn/icc/sram_bb.lef</code> 占位宏（不是 memory compiler）。</p>
+    <p>端子在 <code>place_opt</code> 前 <code>place_pins -self</code>：左 <code>s_*</code>、右 <code>m_*</code>、上 APB <code>p*</code>、下 <code>clk</code>（M5，offset 160 µm，躲开左下 SRAM）和 <code>rst_n</code>。没有 IO 库。</p>
+    <p>本次墙钟 909 s（place_opt 695 s），峰值内存 2.9 GB。网表 <code>syn/icc/netlist/llc_top.cts.v</code>（11 MB）。<code>clk</code> 端子实际在底边约 (54, 0)，单口约束没吃进去，<code>place_pins -self</code> 仍铺了 1555 个脚。</p>
+    <p>报告怎么读见上面 <a href="#rpt">CTS 报告怎么看</a>。产出：</p>
+    <table>
+      <thead><tr><th>产出</th><th>用途</th></tr></thead>
+      <tbody>
+        <tr><td><code>syn/icc/reports/qor.rpt</code></td><td>setup/hold 的 WNS、TNS、条数</td></tr>
+        <tr><td><code>syn/icc/reports/clock_qor.rpt</code></td><td>级数、repeater、global skew</td></tr>
+        <tr><td><code>syn/icc/reports/clock_latency.rpt</code></td><td>min/max latency、最远/最近 sink</td></tr>
+        <tr><td><code>syn/icc/reports/timing_setup.rpt</code></td><td>传播时钟后的建立路径</td></tr>
+        <tr><td><code>syn/icc/reports/timing_hold.rpt</code></td><td>传播时钟后的保持路径</td></tr>
+        <tr><td><code>syn/icc/reports/clock_tree.rpt</code></td><td>缩进树形（2.8 MB，按需搜）</td></tr>
+        <tr><td><code>syn/icc/netlist/llc_top.cts.v</code></td><td>带 <code>ZCTS*</code> 的网表</td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="route">下一步布线怎么做</h2>
+    <p>过程记录（依据、修改点、收 hold）：<a href="14_route.html">14 布线过程</a>。入口：<code>bash syn/scripts/run_route.sh</code>。</p>
+    <p>现在停在 ICC2 的 <code>clock_opt -from build_clock -to build_clock</code>：缓冲已经插进网表，<strong>时钟线没有金属，信号线也没有</strong>。时序用的是 VR/CTO 估计 RC。布线分两截，都还是 <code>icc2_shell</code>，不要重做 DC，也不要重跑 <code>place_opt</code>。</p>
+    <div class="flow">
+      <div><strong>0</strong> 打开已保存的库 <code>syn/icc/work/llc_lib</code> 里的 <code>llc_top</code>，不要从 <code>mapped.v</code> 再走一遍</div>
+      <div><strong>1 布时钟</strong> <code>clock_opt -from route_clock -to route_clock</code> — 把 <code>ZCTS*</code> 网铺到 M3–M6（已有 <code>set_clock_routing_rules</code>）</div>
+      <div><strong>2 收 hold（可选、建议）</strong> 同一条 <code>clock_opt</code> 继续往后，或单独再跑到 final_opto；给短路径插 delay。本次 hold −0.14 主要在这一步收</div>
+      <div><strong>3 布信号</strong> <code>route_opt</code> — 全局 + 详细布线 + 时序驱动收尾。ALU 那条 1.91 ns 会第一次碰到真线延迟</div>
+      <div><strong>4 抽出</strong> TLU+ 已经挂上，布完 <code>update_timing</code> 后 RC 变成布线电容。签核 SDF 仍走 PrimeTime 读 SPEF，不在 ICC2 里 <code>write_sdf</code></div>
+    </div>
+
+    <pre><code># 先看本机 clock_opt 合法子步骤（版本不同名字会变）
+clock_opt -list_only
+
+open_lib  syn/icc/work/llc_lib
+open_block llc_top
+current_scenario func_tt
+
+# 1+2 时钟布线；若 list_only 里没有 route_clock，改成
+#   clock_opt -from build_clock     （会重做树，更慢）
+#   或 clock_opt                     （从头到尾）
+clock_opt -from route_clock -to route_clock
+
+# 3 信号线。SMOKE 一刀够用；核只有 ~320 µm
+route_opt
+
+save_block
+write_verilog  syn/icc/netlist/llc_top.routed.v
+write_parasitics -output syn/icc/netlist/llc_top.spef
+report_qor
+report_route_drc
+</code></pre>
+
+    <table>
+      <thead><tr><th>做完之后看</th><th>预期</th></tr></thead>
+      <tbody>
+        <tr><td><code>clock_qor</code> Global Skew / latency</td><td>不再是估计值；数字会动，不一定变好</td></tr>
+        <tr><td>setup WNS（<code>clk</code> 组）</td><td>大概率比现在的 −0.01 更负：ALU 数据网第一次有线电容</td></tr>
+        <tr><td>hold WNS</td><td>若做了 clock_opt 后段，应从 −0.14 往 0 收；只 <code>route_opt</code>、不修 hold，还会差</td></tr>
+        <tr><td><code>report_route_drc</code></td><td>开路/短路/间距。SMOKE 允许少量，但不能大面积未布</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>不必先补的：</strong>电源网格（现在只有 <code>connect_pg_net -automatic</code>，IR 不是真的）、fill、antenna、SS 角、真 SRAM、IO pad。没有 PG mesh，<code>route_opt</code> 仍能布信号，只是电源完整性不能看。</p>
+    <p><strong>不要：</strong>再跑 <code>bash syn/scripts/run_cts.sh</code> 从头 place。那会把树和布局清掉。单独做一个 <code>syn/icc/run_route.tcl</code> + <code>syn/scripts/run_route.sh</code>，只 <code>open_lib</code> 往下走。</p>
+    <p>墙钟量级：这个 SMOKE（~9 万叶、320 µm 核）时钟布线加 <code>route_opt</code> 大概十几到几十分钟，和这次 CTS 同级。全容量几何会久得多。</p>
+    <div class="note">SDF：ICC2 布完写出 SPEF，再在 PrimeTime 里 <code>read_verilog</code> + <code>read_spef</code> + <code>write_sdf</code>。DC 那份 SDF 互连是 0，不能拿来当布线后仿真。</div>
+
+    <h2 id="limit">这次不是签核</h2>
+    <ul>
+      <li>只做到 <code>clock_opt -from build_clock -to build_clock</code>：有树，没有时钟布线，也没有信号布线。RC 是 CTO 估计。</li>
+      <li>global skew 0.26 ns，比脚本 50 ps 大一截。工具 summary 里 target 是 0.30 ns；<code>set_clock_tree_options -target_skew 0.05</code> 这次没把目标压下去。</li>
+      <li>hold −0.14 是 skew 不平衡（发射早、捕获晚），不是“还没长树”。收它走 <a href="14_route.html#hold">14 收 hold</a>（<code>final_opto</code>），不是再插一层时钟缓冲。</li>
+      <li>SRAM 是假尺寸 BLOCK；仍是 SMOKE 8KB、TT/FF。</li>
+    </ul>
+    <div class="ok">目的已经达到：时钟从理想沿变成能看 latency / skew 的树。建立几乎贴边 MET。hold 要等后续优化，不能当签核。</div>
+    <div class="pager" id="pager"></div>
+  </main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>16 SRAM 宏接入 · LLC RTL</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">LLC RTL</div>
+    <h1>Last Level Cache</h1>
+    <div class="tag">AXI5 · PIPT · Sectored</div>
+    <nav id="nav"></nav>
+  </aside>
+  <main>
+    <div class="crumb">文档 / 综合 · TSMC SRAM 宏版</div>
+    <h1 class="page">16 SRAM foundry 宏接入</h1>
+    <p class="lead">把黑盒 <code>llc_sram_1rw</code> 换成 TSMC 28HPC+ 单口宏 <code>TS1N28HPCPHVTB128X32M4SWBASO</code>。本页只记接入：为什么 8 切、管脚怎么接、库怎么编、哪些文件改了。后面的 place / CTS / 布线 / PT 各占一章，不覆盖 <a href="13_cts.html">13–15</a> 黑盒那版数字。</p>
+    <div class="jump">
+      <a href="#dash">看板</a>
+      <a href="#why">为什么 8 切</a>
+      <a href="#wrap">wrapper</a>
+      <a href="#chg">变更清单</a>
+      <a href="#lib">.db / NDM</a>
+      <a href="#dc-result">DC 结果</a>
+      <a href="#run">怎么跑</a>
+      <a href="#dbg">问题与 debug</a>
+    </div>
+
+    <h2 id="dash">本次看板</h2>
+    <p style="color:var(--muted);font-size:13px;margin:0 0 8px">工艺：TSMC 28HPC+ d127 1P SRAM · 编译器 tsn28hpcpd127spsram 180a · 与 7T SVT stdcell 同 0.9V TT</p>
+    <div class="verdict" id="verdict">
+      <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="12" fill="none" stroke="#1f4d3a" stroke-width="2"/><path d="M8 14.5l4 4 8-9" fill="none" stroke="#1f4d3a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div>
+        <strong>接入已跑通 DC · 独立目录 syn/tsram/</strong>
+        <span>没有 128×256。8×128×32。本机无 <code>lc_shell</code>，物理用 LEF NDM，逻辑用端口桩。ICC2 库名 <code>llc_lib_tsram</code>，<code>llc_lib</code> 没删。</span>
+      </div>
+    </div>
+    <div class="kpi-grid">
+      <div class="kpi pass"><div class="kpi-body"><div class="num">128×32</div><div class="lab">宏深度=SMOKE 字数</div></div></div>
+      <div class="kpi pass"><div class="kpi-body"><div class="num">8×2</div><div class="lab">slice × way = 16 颗宏</div></div></div>
+      <div class="kpi warn"><div class="kpi-body"><div class="num">~0.043 mm²</div><div class="lab">宏面积（16×28.8×94.2）</div></div></div>
+      <div class="kpi mute"><div class="kpi-body"><div class="num">FF 0.99V</div><div class="lab">SRAM 快角不是 stdcell 0.88V</div></div></div>
+    </div>
+
+    <h2 id="why">为什么不能一颗换上</h2>
+    <p>LLC SMOKE 数据阵列是 <strong>128 字 × 256 bit</strong>、字节写。盘上 TSMC 单口实例最宽 128 bit，没有 128×256。深度对得上的只有 <code>ts1n28hpcphvtb128x32m4swbaso_180a</code>。</p>
+    <table>
+      <thead><tr><th></th><th>黑盒 SMOKE（13–15）</th><th>本版</th></tr></thead>
+      <tbody>
+        <tr><td>Verilog</td><td>空模块</td><td>wrapper 里 8 个 <code>TS1N28…</code></td></tr>
+        <tr><td>LEF</td><td>假 50.4×42 µm ×2</td><td>真 28.845×94.210 µm ×16</td></tr>
+        <tr><td>时序</td><td><code>set_max_delay 1.4</code> 到 dout</td><td>库里 CLK→Q / setup / hold</td></tr>
+        <tr><td>ICC2 库</td><td><code>llc_lib</code></td><td><code>llc_lib_tsram</code>（另开）</td></tr>
+        <tr><td>网表目录</td><td><code>syn/netlist</code></td><td><code>syn/tsram/</code></td></tr>
+      </tbody>
+    </table>
+    <p>16 颗宏面积约 43 481 µm²，比假 LEF 的 4 234 大约一个数量级。核要更大，clk 底边端子从 offset 160 改到 280，躲开左下宏阵列。</p>
+
+    <h2 id="wrap">wrapper 管脚</h2>
+    <p>文件 <code>syn/rtl_bb/llc_sram_1rw.sv</code>。仿真仍用 <code>rtl/llc_sram_1rw.sv</code>。旧空壳备份 <code>llc_sram_1rw.bb.sv</code>。</p>
+    <table>
+      <thead><tr><th>LLC</th><th>宏</th><th>接法</th></tr></thead>
+      <tbody>
+        <tr><td><code>clk</code></td><td><code>CLK</code></td><td>直连</td></tr>
+        <tr><td><code>ce</code> 高有效</td><td><code>CEB</code> 低有效</td><td><code>~ce</code></td></tr>
+        <tr><td><code>we</code></td><td><code>WEB</code></td><td><code>~we</code></td></tr>
+        <tr><td><code>addr[6:0]</code></td><td><code>A[6:0]</code></td><td>直连</td></tr>
+        <tr><td><code>din/dout</code> 32 位一片</td><td><code>D/Q</code></td><td>slice <code>s</code> 吃 <code>[s*32 +: 32]</code></td></tr>
+        <tr><td><code>wstrb</code> 字节</td><td><code>BWEB</code> bit、低有效</td><td>每字节 8 个 bit 同相取反</td></tr>
+        <tr><td><code>rst_n</code></td><td>（无）</td><td>不进宏</td></tr>
+        <tr><td>—</td><td><code>SLP/SD/BIST/AWT</code></td><td>绑 0</td></tr>
+        <tr><td>—</td><td><code>CEBM/WEBM</code></td><td>绑 1（BIST 口关掉）</td></tr>
+        <tr><td>—</td><td><code>VDD/VSS</code></td><td>不在数字网表里画，ICC2 <code>connect_pg_net</code></td></tr>
+      </tbody>
+    </table>
+    <p>只支持 <code>DW=256 DEPTH=128 AW=7</code>。别的几何走 <code>g_unsupported</code> 空壳，避免误切。</p>
+
+    <h2 id="chg">变更清单</h2>
+    <table>
+      <thead><tr><th>文件</th><th>做什么</th></tr></thead>
+      <tbody>
+        <tr><td><code>syn/rtl_bb/llc_sram_1rw.sv</code></td><td>8 切 wrapper</td></tr>
+        <tr><td><code>syn/rtl_bb/llc_sram_1rw.bb.sv</code></td><td>旧空壳，黑盒流程仍用</td></tr>
+        <tr><td><code>syn/dc/tech.tcl</code> / <code>defaults.tcl</code> / <code>run_dc.tcl</code> / <code>constraints.tcl</code></td><td><code>USE_TSMC_SRAM</code>：link 宏 .db，取消 dout max_delay，产物到 syn/tsram</td></tr>
+        <tr><td><code>syn/icc/defaults.tcl</code> <code>run_cts.tcl</code> <code>run_route.tcl</code></td><td>库名 tsram、16 宏阵列、clk offset 280</td></tr>
+        <tr><td><code>syn/icc/build_sram_db.tcl</code> / <code>build_sram_ndm.tcl</code></td><td>.lib→.db；LEF+.db→NDM</td></tr>
+        <tr><td><code>syn/scripts/run_tsram_{dc,cts,route,pt}.sh</code></td><td>一键入口</td></tr>
+        <tr><td><code>syn/pt/run_pt.tcl</code></td><td>宏版不读 sram_bb.v，link SRAM .db</td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="lib">库文件（实际编出来的）</h2>
+    <p>宏交付物在 a9soc，LEF 拷到 <code>/home/ray/ic/cell_lib/sram/</code>。2026-09-21 实测：<strong>编不出 .db</strong>。</p>
+    <ul>
+      <li>TT Liberty：<code>…_tt0p9v25c.lib</code>（OC 名与 stdcell TT 相同）</li>
+      <li>Hold Liberty：<code>…_ffg0p99v0c.lib</code>（SRAM 快角 0.99V；stdcell 是 ffg0p88v0c）</li>
+      <li>物理：Fusion LM <code>create_workspace -flow physical</code> + <code>read_lef</code> → <code>ts1n28hpcphvtb128x32m4swbaso_180a.ndm</code></li>
+      <li>逻辑：<code>syn/rtl_bb/ts1n28hpcphvtb128x32m4swbaso.v</code> 端口桩（DC/PT link）</li>
+      <li>时序：<code>syn/dc/sram_timing.tcl</code> 按手册 CLK→Q max 0.348 ns / min 0.205 ns</li>
+    </ul>
+
+    <h2 id="dc-result">DC 综合结果 · 2026-09-21</h2>
+    <p style="color:var(--muted);font-size:13px;margin:0 0 8px">dc_shell V-2023.12-SP1 · <code>compile_ultra</code> 墙钟 424 s · 会话 534 s · 报告 <code>syn/tsram/reports/</code></p>
+    <div class="kpi-grid">
+      <div class="kpi pass"><div class="kpi-body"><div class="num">setup 0.00</div><div class="lab">TT · 0 条违例 · 路径 1.89 ns / 76 级</div></div></div>
+      <div class="kpi warn"><div class="kpi-body"><div class="num">hold −0.04</div><div class="lab">19 584 条 · CTS 前正常</div></div></div>
+      <div class="kpi pass"><div class="kpi-body"><div class="num">16 宏</div><div class="lab">dont_touch · 网表 16 例化 + 1 模块</div></div></div>
+      <div class="kpi mute"><div class="kpi-body"><div class="num">65 424 µm²</div><div class="lab">DC 只计 stdcell；宏面积 0（空壳无 SIZE）</div></div></div>
+    </div>
+    <table>
+      <thead><tr><th></th><th>黑盒 09</th><th>本版 DC</th></tr></thead>
+      <tbody>
+        <tr><td>setup WNS</td><td>0.00</td><td>0.00</td></tr>
+        <tr><td>hold WNS / 条数</td><td>−0.04 / 19 583</td><td>−0.04 / 19 584</td></tr>
+        <tr><td>叶单元 / FF</td><td>~81k / 19 872</td><td>81 334 / 19 872</td></tr>
+        <tr><td>Macro Count（DC）</td><td>0（假黑盒）</td><td>0（桩没有 area；ICC2 才看见 16）</td></tr>
+        <tr><td>SRAM RTL</td><td><code>llc_sram_1rw.bb.sv</code></td><td>wrapper + 16× <code>TS1N28…</code></td></tr>
+      </tbody>
+    </table>
+    <p><code>~ce</code> / <code>~we</code> 已映射成 INV（wrapper 没有 dont_touch）。<code>dont_touch.rpt</code> 里宏名被 uniquify 后不一定按 <code>TS1N28</code> 字符串出现，以 mapped.v 的 16 个例化为准。</p>
+
+    <h2 id="run">怎么跑（顺序）</h2>
+    <pre><code>source setup.sh
+bash syn/scripts/run_tsram_dc.sh      # 16 综合
+bash syn/scripts/run_tsram_cts.sh     # 17 place + 18 CTS
+bash syn/scripts/run_tsram_route.sh   # 19 布线
+bash syn/scripts/run_tsram_pt.sh      # 20 PT</code></pre>
+    <p>旧命令 <code>run_dc.sh</code> / <code>run_cts.sh</code> 仍走黑盒，数字还在 09/13/14/15。</p>
+
+    <h2 id="dbg">问题与 debug（接入阶段）</h2>
+    <table>
+      <thead><tr><th>现象</th><th>原因</th><th>处理</th></tr></thead>
+      <tbody>
+        <tr><td>没有 128×256 宏</td><td>编译器只切了现成实例</td><td>8×128×32 + wrapper</td></tr>
+        <tr><td>PT-063 / LCSH-3 无 LC</td><td>许可有 <code>Library-Compiler</code>，磁盘没有 <code>lc_shell</code></td><td>见下面「编库失败」</td></tr>
+        <tr><td>重跑 CTS 会删 llc_lib</td><td>旧脚本 <code>file delete llc_lib</code></td><td>宏版用 <code>llc_lib_tsram</code></td></tr>
+        <tr><td>ANSI SRAM 桩 SVR-4</td><td>旧 PT 问题</td><td>宏版 PT 不再读桩，用 .db</td></tr>
+        <tr><td>dout max_delay 1.4</td><td>黑盒没 CLK→Q</td><td>宏版约束里关掉这条</td></tr>
+        <tr><td>dont_touch 整个 wrapper</td><td>会挡住 <code>~ce</code> 映射成 INV</td><td>只 dont_touch <code>TS1N28*</code></td></tr>
+      </tbody>
+    </table>
+    <h3>编库失败（这次真正卡住的一步）</h3>
+    <table>
+      <thead><tr><th>尝试</th><th>报错</th><th>结论</th></tr></thead>
+      <tbody>
+        <tr><td><code>dc_shell read_lib</code></td><td>LCSH-3 Check the installation of Library Compiler</td><td>DC 的 <code>linux64/lc/bin</code> 只有 <code>prf2n</code>，没有 lc_shell</td></tr>
+        <tr><td><code>enable_write_lib_mode</code> 后再读</td><td>仍是 LCSH-3；write_lib 另报 UIL-91</td><td>write_lib 模式解不开 read_lib</td></tr>
+        <tr><td>Fusion LM <code>read_lib</code></td><td>LMUI-018 去找 <code>/u/lbrmgr/.../lc_shell</code></td><td>LM 的 read_lib 也是调 LC</td></tr>
+        <tr><td><code>lmstat</code></td><td><code>Library-Compiler</code> 999 张、0 在用</td><td>许可证在，产品没装</td></tr>
+        <tr><td>a9soc / G: TSMC Memory</td><td>只有 NLDM .lib，没有 .db</td><td>没法抄现成库</td></tr>
+      </tbody>
+    </table>
+    <p>绕过：LEF-only NDM（物理）+ Verilog 端口桩（link）+ 手册 CLK→Q 反标。DC 里 <code>set_annotated_delay -cell</code> 报 OPT-815（空壳没有 CLK→Q 弧），改成 <code>set_max_delay 0.348 / set_min_delay 0.205</code>。<code>set_load</code> 打到宏 CLK 脚会 UID-119（不是 port/net），已从脚本拿掉。</p>
+    <p>脚本 CRLF：<code>run_tsram_*.sh</code> 带 <code>pipefail\r</code>，bash 直接 exit 2。全部 <code>sed -i 's/\\r$//'</code> 之后才跑起来。</p>
+    <p>日志：<code>syn/tsram/logs/{sram_db,sram_ndm,dc}.log</code>。</p>
+    <div class="pager" id="pager"></div>
+  </main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

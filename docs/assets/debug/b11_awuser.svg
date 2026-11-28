@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 340" width="1000" height="340" role="img" aria-label="AWUSER X">
+  <rect width="1000" height="340" fill="#fffcf6"/>
+  <style>
+    .t { font-family: Segoe UI, PingFang SC, Noto Sans SC, Microsoft YaHei, sans-serif; }
+    .m { font-family: Consolas, Sarasa Mono SC, monospace; }
+  </style>
+
+  <text x="20" y="28" font-size="15" font-weight="700" class="t">AWUSER 未使能 → lightest=X → mem_arb 三项全 X → fill 永不发出</text>
+  <rect x="20" y="60" width="180" height="80" rx="10" fill="#f8d8d8" stroke="#b5471a" stroke-width="1.5"/>
+  <text x="110.0" y="96.0" text-anchor="middle" font-size="14" font-weight="700" class="t">VIP Master</text>
+<text x="110.0" y="116.0" text-anchor="middle" font-size="12" fill="#5c564c" class="t">awuser_enable=0</text>
+  <rect x="260" y="60" width="180" height="80" rx="10" fill="#f8d8d8" stroke="#b5471a" stroke-width="1.5"/>
+  <text x="350.0" y="96.0" text-anchor="middle" font-size="14" font-weight="700" class="t">AWUSER</text>
+<text x="350.0" y="116.0" text-anchor="middle" font-size="12" fill="#5c564c" class="t">恒为 X</text>
+  <rect x="500" y="60" width="180" height="80" rx="10" fill="#f8e6dc" stroke="#b5471a" stroke-width="1.5"/>
+  <text x="590.0" y="96.0" text-anchor="middle" font-size="14" font-weight="700" class="t">DUT lightest</text>
+<text x="590.0" y="116.0" text-anchor="middle" font-size="12" fill="#5c564c" class="t">AWUSER[0] = X</text>
+  <rect x="740" y="60" width="230" height="80" rx="10" fill="#f8d8d8" stroke="#b5471a" stroke-width="1.5"/>
+  <text x="855.0" y="96.0" text-anchor="middle" font-size="14" font-weight="700" class="t">llc_mem_arb</text>
+<text x="855.0" y="116.0" text-anchor="middle" font-size="12" fill="#5c564c" class="t">wb/demand/lite 请求全 X</text>
+  <rect x="260" y="200" width="180" height="80" rx="10" fill="#f8e6dc" stroke="#b5471a" stroke-width="1.5"/>
+  <text x="350.0" y="236.0" text-anchor="middle" font-size="14" font-weight="700" class="t">Bank</text>
+<text x="350.0" y="256.0" text-anchor="middle" font-size="12" fill="#5c564c" class="t">停在 S_FILL_ISSUE</text>
+  <rect x="500" y="200" width="180" height="80" rx="10" fill="#f8e6dc" stroke="#b5471a" stroke-width="1.5"/>
+  <text x="590.0" y="236.0" text-anchor="middle" font-size="14" font-weight="700" class="t">前端 FIFO</text>
+<text x="590.0" y="256.0" text-anchor="middle" font-size="12" fill="#5c564c" class="t">满 → WREADY=0</text>
+  <rect x="740" y="200" width="230" height="80" rx="10" fill="#f8d8d8" stroke="#b5471a" stroke-width="1.5"/>
+  <text x="855.0" y="236.0" text-anchor="middle" font-size="14" font-weight="700" class="t">VIP Master</text>
+<text x="855.0" y="256.0" text-anchor="middle" font-size="12" fill="#5c564c" class="t">1000 拍 wait_for_wready FATAL</text>
+  <line x1="200" y1="100" x2="260" y2="100" stroke="#b5471a" stroke-width="1.6"/>
+  <line x1="440" y1="100" x2="500" y2="100" stroke="#b5471a" stroke-width="1.6"/>
+  <line x1="680" y1="100" x2="740" y2="100" stroke="#b5471a" stroke-width="1.6"/>
+  <line x1="855" y1="140" x2="855" y2="200" stroke="#b5471a" stroke-width="1.4"/>
+  <line x1="740" y1="240" x2="680" y2="240" stroke="#b5471a" stroke-width="1.4"/>
+  <line x1="500" y1="240" x2="440" y2="240" stroke="#b5471a" stroke-width="1.4"/>
+  <text x="500" y="320" text-anchor="middle" font-size="13" fill="#1f4d3a" class="t">修复：awuser_enable / aruser_enable = 1，并约束 addr_user</text>
+
+</svg>

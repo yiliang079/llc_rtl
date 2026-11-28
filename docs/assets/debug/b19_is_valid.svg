@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 340" width="980" height="340" role="img" aria-label="is_valid override">
+  <rect width="980" height="340" fill="#fffcf6"/>
+  <style>
+    .t { font-family: Segoe UI, PingFang SC, Noto Sans SC, Microsoft YaHei, sans-serif; }
+    .m { font-family: Consolas, Sarasa Mono SC, monospace; }
+  </style>
+
+  <text x="20" y="28" font-size="15" font-weight="700" class="t">Case 18：跨界原子必须未对齐，VIP is_valid 直接 FATAL</text>
+  <rect x="40" y="60" width="280" height="90" rx="10" fill="#f7edd8" stroke="#8a6a3a" stroke-width="1.5"/>
+  <text x="180.0" y="101.0" text-anchor="middle" font-size="14" font-weight="700" class="t">激励</text>
+<text x="180.0" y="121.0" text-anchor="middle" font-size="12" fill="#5c564c" class="t">AtomicLoad 8B @ 0x107C</text>
+  <rect x="350" y="60" width="280" height="90" rx="10" fill="#f8d8d8" stroke="#b5471a" stroke-width="1.5"/>
+  <text x="490.0" y="101.0" text-anchor="middle" font-size="14" font-weight="700" class="t">VIP is_valid</text>
+<text x="490.0" y="121.0" text-anchor="middle" font-size="12" fill="#5c564c" class="t">原子地址必须按 size 对齐</text>
+  <rect x="660" y="60" width="280" height="90" rx="10" fill="#e7f0ea" stroke="#1f4d3a" stroke-width="1.5"/>
+  <text x="800.0" y="101.0" text-anchor="middle" font-size="14" font-weight="700" class="t">DUT 设计</text>
+<text x="800.0" y="121.0" text-anchor="middle" font-size="12" fill="#5c564c" class="t">跨扇区原子 → SLVERR</text>
+  <text x="490" y="180" text-anchor="middle" font-size="13" fill="#b5471a" class="t">合法对齐的 8B 原子永远跨不过 128B 边界，所以必须注入非法地址</text>
+  <rect x="80" y="210" width="380" height="90" rx="10" fill="#e7f0ea" stroke="#1f4d3a" stroke-width="1.5"/>
+  <text x="270.0" y="251.0" text-anchor="middle" font-size="14" font-weight="700" class="t">llc_axi_master_xact</text>
+<text x="270.0" y="271.0" text-anchor="middle" font-size="12" fill="#5c564c" class="t">is_valid 临时对齐后仍返回 1</text>
+  <rect x="520" y="210" width="380" height="90" rx="10" fill="#efe8d8" stroke="#8a6a3a" stroke-width="1.5"/>
+  <text x="710.0" y="251.0" text-anchor="middle" font-size="14" font-weight="700" class="t">类定义顺序</text>
+<text x="710.0" y="271.0" text-anchor="middle" font-size="12" fill="#5c564c" class="t">必须在 send_rw 之前，否则编不过</text>
+
+</svg>

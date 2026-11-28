@@ -1,0 +1,12 @@
+# SpyGlass Design Constraints for llc_top
+# Clock/reset must use option-style fields only:
+#   clock -name <port> -period <integer-or-float>
+#   reset -name <port> -value <0|1>
+# Do not put a bare port name before -name (SGDCSTX_003).
+# Period unit is ns. 2 ns matches syn/dc/defaults.tcl CLK_PERIOD_NS.
+# rst_n is active-low: -value 0 means the reset is asserted when the net is 0.
+
+current_design llc_top
+
+clock -name clk -period 2
+reset -name rst_n -value 0

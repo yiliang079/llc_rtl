@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>09 DC 综合 · LLC RTL</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">LLC RTL</div>
+    <h1>Last Level Cache</h1>
+    <div class="tag">AXI5 · PIPT · Sectored</div>
+    <nav id="nav"></nav>
+  </aside>
+  <main>
+    <div class="crumb">文档 / 综合</div>
+    <h1 class="page">09 Design Compiler 综合</h1>
+    <p class="lead">本页合并 DC 入门，以及 2026-09-20 这次 TSMC 28HPC+ 7T SVT 真库 <code>qor.rpt</code> 的看板。脚本逐行中文注释在 <code>syn/dc/*.tcl</code>；HTML 只放在 <code>docs/</code>。</p>
+    <div class="jump">
+      <a href="#dash">本次看板</a>
+      <a href="#run">怎么跑</a>
+      <a href="#defaults">默认策略</a>
+      <a href="#what">综合是什么</a>
+      <a href="#place">流程位置</a>
+      <a href="#map">GTECH</a>
+      <a href="#lib">工艺库</a>
+      <a href="#tree">目录</a>
+      <a href="#flow">脚本步骤</a>
+      <a href="#params">参数</a>
+      <a href="#sdc">时钟预算</a>
+      <a href="#ns">2 ns 量级</a>
+      <a href="#pvt">抖动与 PVT</a>
+      <a href="#tech">真库</a>
+      <a href="#rpt">读报告</a>
+      <a href="#faq">报错</a>
+    </div>
+
+    <h2 id="dash">本次看板 · 2026-09-20</h2>
+    <p style="color:var(--muted);font-size:13px;margin:0 0 8px">DC V-2023.12-SP1 · <code>llc_top</code> · SMOKE 1 bank / 2-way / 8KB · TSMC 28HPC+ 7T SVT · setup TT 0.9V 25C · hold FF 0.88V 0C · 原始 <code>syn/reports/qor.rpt</code></p>
+    <div class="verdict" style="background:#fffbeb;border-color:#e0c86a">
+      <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M14 4l12 20H2L14 4z" fill="#6a5200"/><path d="M14 12v6" stroke="#fff4c8" stroke-width="2.2" stroke-linecap="round"/><circle cx="14" cy="21.2" r="1.2" fill="#fff4c8"/></svg>
+      <div>
+        <strong>真库映射成功，TT 建立刚好 MET，还不是签核</strong>
+        <span>单元已经是 <code>BWP7T40P140</code>，面积 65 561 µm² 有工艺含义。建立 WNS 0.00、TNS 0，关键路径 1.89 ns / 76 级，贴着 2.00 ns 周期。线负载是 ZeroWireload，慢角 SS 还没跑，SRAM 面积仍是 0。这是第一次真库 SMOKE，不是 500 MHz 流片结论。</span>
+      </div>
+    </div>
+    <div class="kpi-grid">
+      <div class="kpi pass">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M6 16l5 5 11-12" fill="none" stroke="#1f4d3a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="14" cy="14" r="12" fill="none" stroke="#1f4d3a" stroke-width="2"/></svg>
+        <div class="kpi-body"><div class="num">compile_ultra 完</div><div class="lab">墙钟 481 s · 网表 mapped.v 已写出</div></div>
+      </div>
+      <div class="kpi pass">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M6 18h16M8 18V8h12v10" fill="none" stroke="#1f4d3a" stroke-width="2"/><path d="M8 14h12" stroke="#1f4d3a" stroke-width="2"/><text x="14" y="12" text-anchor="middle" font-size="7" fill="#1f4d3a" font-weight="700">SU</text></svg>
+        <div class="kpi-body"><div class="num">WNS 0.00 ns</div><div class="lab">建立 0 条违例 · 路径 1.89 ns（TT / 零线载）</div></div>
+      </div>
+      <div class="kpi warn">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M6 10h16M8 10v10h12V10" fill="none" stroke="#6a5200" stroke-width="2"/><path d="M8 14h12" stroke="#6a5200" stroke-width="2"/></svg>
+        <div class="kpi-body"><div class="num">hold −0.04 ns</div><div class="lab">19 583 条 · FF 角短路径 + uncertainty 0.10</div></div>
+      </div>
+      <div class="kpi pass">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><rect x="5" y="8" width="18" height="14" rx="2" fill="none" stroke="#1f4d3a" stroke-width="2"/><path d="M9 8V6h10v2M10 13h8" stroke="#1f4d3a" stroke-width="2"/></svg>
+        <div class="kpi-body"><div class="num">65 561 µm²</div><div class="lab">stdcell 面积；SRAM 黑盒未计入</div></div>
+      </div>
+    </div>
+
+    <div class="goal-row">
+      <div class="goal">
+        <div class="gh">
+          <svg class="ico ico-sm" viewBox="0 0 28 28"><circle cx="14" cy="14" r="9" fill="none" stroke="#8a6a3a" stroke-width="2"/><path d="M14 8v6l4 2" stroke="#8a6a3a" stroke-width="2" stroke-linecap="round"/></svg>
+          <div><b>时钟</b><br><code>clk 2.00 ns</code></div>
+        </div>
+        <div class="pips">
+          <span class="pip ok">500 MHz 目标</span>
+          <span class="pip ok">7T SVT TT</span>
+          <span class="pip ok">dont_touch_network</span>
+        </div>
+      </div>
+      <div class="goal">
+        <div class="gh">
+          <svg class="ico ico-sm" viewBox="0 0 28 28"><rect x="4" y="7" width="20" height="14" rx="2" fill="none" stroke="#4a5a8a" stroke-width="2"/><path d="M8 14h12M8 18h7" stroke="#4a5a8a" stroke-width="1.6"/></svg>
+          <div><b>规模 SMOKE</b><br><code>LLC_SYN_SMOKE</code></div>
+        </div>
+        <div class="pips">
+          <span class="pip ok">1 bank</span>
+          <span class="pip">2-way / 8KB</span>
+          <span class="pip">层次单元 19</span>
+        </div>
+      </div>
+      <div class="goal">
+        <div class="gh">
+          <svg class="ico ico-sm" viewBox="0 0 28 28"><rect x="6" y="8" width="16" height="12" rx="2" fill="#efe8d8" stroke="#8a6a3a"/><path d="M10 8V6h8v2" stroke="#8a6a3a" stroke-width="1.6"/></svg>
+          <div><b>SRAM 黑盒</b><br><code>llc_sram_1rw</code></div>
+        </div>
+        <div class="pips">
+          <span class="pip ok">1 个宏 LINT-55</span>
+          <span class="pip">DW=256 AW=7 DEPTH=128</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="chart2">
+      <div class="panel">
+        <h3>叶子单元 81 670 · 面积 65 561 µm²</h3>
+        <svg viewBox="0 0 200 200" width="100%" height="200" role="img" aria-label="单元构成环形图">
+          <circle cx="100" cy="100" r="54" fill="none" stroke="#efe6d4" stroke-width="22"/>
+          <circle cx="100" cy="100" r="54" fill="none" stroke="#1f4d3a" stroke-width="22"
+            stroke-dasharray="209.2 339.3" stroke-dashoffset="0" transform="rotate(-90 100 100)"/>
+          <circle cx="100" cy="100" r="54" fill="none" stroke="#4a5a8a" stroke-width="22"
+            stroke-dasharray="47.6 339.3" stroke-dashoffset="-209.2" transform="rotate(-90 100 100)"/>
+          <circle cx="100" cy="100" r="54" fill="none" stroke="#b5471a" stroke-width="22"
+            stroke-dasharray="82.5 339.3" stroke-dashoffset="-256.8" transform="rotate(-90 100 100)"/>
+          <text x="100" y="96" text-anchor="middle" font-size="18" font-weight="700" fill="#1c1915" font-family="Segoe UI, sans-serif">82k</text>
+          <text x="100" y="114" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">leaf cells</text>
+        </svg>
+        <div class="legend">
+          <div><i style="background:#1f4d3a"></i>组合（不含 buf/inv） <b>50 340</b>（62%）</div>
+          <div><i style="background:#4a5a8a"></i>缓冲 / 反相器 <b>11 458</b>（14%）</div>
+          <div><i style="background:#b5471a"></i>时序 FF <b>19 872</b>（24%）</div>
+          <div><i style="background:#cbb892"></i>SRAM 宏面积 <b>0</b>（仍黑盒）</div>
+        </div>
+        <h3 style="margin-top:16px">层次面积 µm²</h3>
+        <div class="bars">
+          <div class="bar-row"><span class="nm">bank</span><div class="bar-track"><div class="bar-fill a" style="width:35%"></div></div><span class="bar-n">22 833</span></div>
+          <div class="bar-row"><span class="nm">axi master</span><div class="bar-track"><div class="bar-fill b" style="width:20%"></div></div><span class="bar-n">12 938</span></div>
+          <div class="bar-row"><span class="nm">ROB</span><div class="bar-track"><div class="bar-fill d" style="width:19%"></div></div><span class="bar-n">12 107</span></div>
+          <div class="bar-row"><span class="nm">axi slave</span><div class="bar-track"><div class="bar-fill e" style="width:14%"></div></div><span class="bar-n">9 396</span></div>
+          <div class="bar-row"><span class="nm">cross split</span><div class="bar-track"><div class="bar-fill c" style="width:6%"></div></div><span class="bar-n">4 145</span></div>
+          <div class="bar-row"><span class="nm">read FIFO</span><div class="bar-track"><div class="bar-fill b" style="width:6%"></div></div><span class="bar-n">3 924</span></div>
+        </div>
+      </div>
+      <div class="panel">
+        <h3>关键路径吃掉 2.00 ns</h3>
+        <p style="font-size:12px;color:var(--muted);margin:0 0 10px">FF→FF：<code>bank.cur_addr[3] → atomic ALU → mst.cmd_reg.beat_data[62]</code>。76 级逻辑（路径点约 79），到达 1.89，库 setup 0.01，uncertainty 0.10，slack 刚好 0。门级拆解见 <a href="05b_alu.html#crit">05b</a>。</p>
+        <div class="bars" style="margin-bottom:14px">
+          <div class="bar-row"><span class="nm">cell delay</span><div class="bar-track"><div class="bar-fill a" style="width:95%"></div></div><span class="bar-n">1.89</span></div>
+          <div class="bar-row"><span class="nm">library setup</span><div class="bar-track"><div class="bar-fill d" style="width:1%"></div></div><span class="bar-n">0.01</span></div>
+          <div class="bar-row"><span class="nm">uncertainty</span><div class="bar-track"><div class="bar-fill e" style="width:5%"></div></div><span class="bar-n">0.10</span></div>
+          <div class="bar-row"><span class="nm">setup slack</span><div class="bar-track"><div class="bar-fill c" style="width:0%"></div></div><span class="bar-n">0.00</span></div>
+        </div>
+        <h3>compile_ultra 376 s（墙钟）</h3>
+        <div class="bars" style="margin-bottom:14px">
+          <div class="bar-row"><span class="nm">mapping</span><div class="bar-track"><div class="bar-fill a" style="width:29%"></div></div><span class="bar-n">109s</span></div>
+          <div class="bar-row"><span class="nm">resource sharing</span><div class="bar-track"><div class="bar-fill b" style="width:11%"></div></div><span class="bar-n">41s</span></div>
+          <div class="bar-row"><span class="nm">logic opt</span><div class="bar-track"><div class="bar-fill c" style="width:6%"></div></div><span class="bar-n">23s</span></div>
+        </div>
+        <h3>设计规则违例（综合阶段）</h3>
+        <div class="bars">
+          <div class="bar-row"><span class="nm">max trans</span><div class="bar-track"><div class="bar-fill d" style="width:100%"></div></div><span class="bar-n">1234</span></div>
+          <div class="bar-row"><span class="nm">max fanout</span><div class="bar-track"><div class="bar-fill e" style="width:8%"></div></div><span class="bar-n">22</span></div>
+          <div class="bar-row"><span class="nm">max cap</span><div class="bar-track"><div class="bar-fill b" style="width:4%"></div></div><span class="bar-n">10</span></div>
+        </div>
+      </div>
+    </div>
+
+    <h3>check_design 告警构成（elaborate 后）</h3>
+    <div class="panel">
+      <div class="bars">
+        <div class="bar-row"><span class="nm">feedthrough LINT-29</span><div class="bar-track"><div class="bar-fill a" style="width:100%"></div></div><span class="bar-n">260</span></div>
+        <div class="bar-row"><span class="nm">未接端口 LINT-28</span><div class="bar-track"><div class="bar-fill b" style="width:36%"></div></div><span class="bar-n">94</span></div>
+        <div class="bar-row"><span class="nm">输出短接 LINT-31</span><div class="bar-track"><div class="bar-fill d" style="width:33%"></div></div><span class="bar-n">87</span></div>
+        <div class="bar-row"><span class="nm">单元不驱动 LINT-1</span><div class="bar-track"><div class="bar-fill e" style="width:24%"></div></div><span class="bar-n">62</span></div>
+        <div class="bar-row"><span class="nm">恒定输出 LINT-52</span><div class="bar-track"><div class="bar-fill c" style="width:20%"></div></div><span class="bar-n">51</span></div>
+        <div class="bar-row"><span class="nm">未负载网 LINT-2</span><div class="bar-track"><div class="bar-fill b" style="width:10%"></div></div><span class="bar-n">25</span></div>
+        <div class="bar-row"><span class="nm">黑盒 LINT-55</span><div class="bar-track"><div class="bar-fill c" style="width:4%"></div></div><span class="bar-n">1</span></div>
+      </div>
+      <p style="font-size:12px;color:var(--muted);margin:10px 0 0">黑盒那 1 条是预期的 SRAM 空壳。其余多半是 SMOKE 几何下未用端口 / 常量传播，不是功能仿真失败。</p>
+    </div>
+
+    <h3>按优先级看什么</h3>
+    <div class="action-list">
+      <div class="action">
+        <svg class="ico" viewBox="0 0 28 28"><path d="M14 4l12 20H2L14 4z" fill="#fff4c8" stroke="#6a5200" stroke-width="1.6"/><path d="M14 12v6M14 21.2v.2" stroke="#6a5200" stroke-width="2" stroke-linecap="round"/></svg>
+        <div>
+          <b>WNS 0.00 只说明 TT + 零线载刚好够</b>
+          <div style="font-size:13px;color:var(--muted)">关键路径在原子 ALU：地址位走进 ALU，再写到 master <code>cmd_reg.beat_data</code>。76 级、1.89 ns。走的是 64b 整数 ADD 进位，不是 FP32。换 SS 0.81V 125C、或者加上真实 RC，这条会变负。电路图见 <a href="05b_alu.html">05b</a>。</div>
+        </div>
+        <span class="tagx must">要记住</span>
+      </div>
+      <div class="action">
+        <svg class="ico" viewBox="0 0 28 28"><path d="M6 10h16v10H6z" fill="#fff4c8" stroke="#6a5200"/><path d="M8 14h12" stroke="#6a5200" stroke-width="1.6"/></svg>
+        <div>
+          <b>hold −0.04 × 19 583 条先别改 RTL</b>
+          <div style="font-size:13px;color:var(--muted)">快角最短路径到达 0.08，要求 0.12（uncertainty 0.10 + 库 hold 0.02）。CTS 前几乎所有 FF 都会这样。见 <a href="13_cts.html">13 时钟树</a>；综合阶段不用清零。</div>
+        </div>
+        <span class="tagx must">CTS 前</span>
+      </div>
+      <div class="action">
+        <svg class="ico" viewBox="0 0 28 28"><path d="M8 20V10l6-4 6 4v10H8z" fill="#e8ebf4" stroke="#4a5a8a"/><path d="M12 20v-6h4v6" stroke="#4a5a8a" stroke-width="1.5"/></svg>
+        <div>
+          <b><code>rst_n</code> 扇出 17 160 / 限制 32</b>
+          <div style="font-size:13px;color:var(--muted)">22 条 max_fanout 里最大的是复位网（dont_touch）。FIFO 内部几条网也被 dont_touch。后端做复位树；1234 条 max trans 同样等缓冲。SMOKE 下先记账。</div>
+        </div>
+        <span class="tagx note">记一笔</span>
+      </div>
+      <div class="action">
+        <svg class="ico" viewBox="0 0 28 28"><rect x="6" y="8" width="16" height="12" rx="2" fill="#e4efe6" stroke="#1f4d3a"/><path d="M10 8V6h8v2" stroke="#1f4d3a" stroke-width="1.6"/></svg>
+        <div>
+          <b>SRAM 黑盒工作正常</b>
+          <div style="font-size:13px;color:var(--muted)"><code>llc_sram_1rw_00000100_00000007_00000080</code> 空壳仍在。65 561 µm² 只有 stdcell；数据阵列面积要等 memory compiler 的 <code>.db</code>。</div>
+        </div>
+        <span class="tagx skip">符合预期</span>
+      </div>
+      <div class="action">
+        <svg class="ico" viewBox="0 0 28 28"><circle cx="10" cy="14" r="5" fill="none" stroke="#5c564c" stroke-width="2"/><path d="M14.5 14h8l-3-3M22.5 14l-3 3" stroke="#5c564c" stroke-width="2" stroke-linecap="round"/></svg>
+        <div>
+          <b>功耗 33 mW 几乎全是时钟脚默认活动率</b>
+          <div style="font-size:13px;color:var(--muted)"><code>power.rpt</code> 无 SAIF/VCD，clock_network 占 99%。数字只能比规模，不能当芯片功耗。SpyGlass 怀疑的 2 个 latch，本次 <code>check_design</code> 没有推断出 latch。</div>
+        </div>
+        <span class="tagx note">参考</span>
+      </div>
+    </div>
+    <div class="ok">7T SVT 已映射，TT 建立 0 条违例，面积有 µm²，SRAM 仍黑盒。下一步是 SS 角 / 收紧周期 / 换 SRAM 宏，不是根据 hold 清单改 RTL。综合前结构见 <a href="12_lint.html#dash">12 看板</a>。</div>
+
+    <h2 id="run">1. 怎么跑（第一次）</h2>
+    <p>没有工艺库 <code>.db</code> 时先跑综合前检查，不要用 gtech 的 WNS 当签核：见 <a href="12_lint.html#dash">12 综合前检查看板</a>（<code>bash lint/scripts/run_lint.sh</code>）。</p>
+    <p>先 source Synopsys 环境，保证 <code>dc_shell</code> 在 PATH 里。在仓库根目录（同时有 <code>rtl/</code> 和 <code>syn/</code>）：</p>
+    <pre><code>bash syn/scripts/run_dc.sh</code></pre>
+    <p>Windows：</p>
+    <pre><code>.\syn\scripts\run_dc.ps1</code></pre>
+    <p>或手动：</p>
+    <pre><code>mkdir -p syn/work syn/logs
+cd syn/work
+dc_shell -no_gui -f ../dc/run_dc.tcl | tee ../logs/dc.log</code></pre>
+    <div class="ok">默认：500 MHz、1 个 bank、SRAM 黑盒。有 <code>syn/dc/tech.tcl</code> 时映射到 TSMC 28HPC+ 7T SVT；没有则退回 gtech（面积/时序无工艺含义）。</div>
+
+    <h2 id="defaults">2. 默认做了什么（避免第一次被规模卡住）</h2>
+    <table>
+      <thead><tr><th>项</th><th>默认</th><th>原因</th></tr></thead>
+      <tbody>
+        <tr><td>时钟</td><td>2.0 ns（500 MHz）</td><td>试流程用，可改</td></tr>
+        <tr><td><code>SMOKE</code></td><td>1 → <code>LLC_SYN_SMOKE</code></td><td>1 bank / 2-way / 8KB，tag 不会综合成几十万 FF</td></tr>
+        <tr><td>SRAM</td><td><code>syn/rtl_bb/llc_sram_1rw.sv</code></td><td>空模块当黑盒，不要把 2MB RAM 综合成触发器</td></tr>
+        <tr><td>工艺库</td><td>7T SVT TT/FF <code>.db</code></td><td><code>syn/dc/tech.tcl</code> 指向 <code>/home/ray/ic/cell_lib</code></td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="what">3. 综合是什么</h2>
+    <p>SystemVerilog RTL 描述的是<strong>行为</strong>：<code>always_ff</code> 表示“时钟沿把 din 存起来”。芯片上只有门：与非、或非、DFF、MUX。</p>
+    <p><strong>逻辑综合</strong>把 RTL 翻译成这些门，并在给定时钟周期内尽量：时序满足（建立 slack ≥ 0）、面积可控、功耗先可忽略。</p>
+    <p>Synopsys 工具是 <strong>Design Compiler（DC）</strong>，命令行 <code>dc_shell</code>，读 Tcl。流程写成脚本才能重复。</p>
+    <div class="note">综合 <strong>不是</strong> 布局布线。DC 不管单元 XY，也不插时钟树（ICC2 / Fusion Compiler）。延迟按线负载模型估算，和硅上最终值会有差距。</div>
+
+    <h2 id="place">4. 在芯片流程里的位置</h2>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 160" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="从 RTL 到签核的流程">
+        <rect width="1040" height="160" fill="#fffcf6"/>
+        <rect x="12" y="28" width="150" height="80" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="87" y="60" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">1 RTL 仿真</text>
+        <text x="87" y="82" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">VCS + AXI VIP</text>
+        <rect x="180" y="28" width="150" height="80" rx="8" fill="#f8e6dc" stroke="#b5471a" stroke-width="1.7"/>
+        <text x="255" y="60" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">2 综合 DC</text>
+        <text x="255" y="82" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">本页 · 网表+SDC</text>
+        <rect x="348" y="28" width="150" height="80" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="423" y="60" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">3 形式验证</text>
+        <text x="423" y="82" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">Formality 可选</text>
+        <rect x="516" y="28" width="150" height="80" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="591" y="60" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">4 DFT</text>
+        <text x="591" y="82" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">扫描 / MBIST</text>
+        <rect x="684" y="28" width="150" height="80" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="759" y="60" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">5 布局布线</text>
+        <text x="759" y="82" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">CTS · 修 hold</text>
+        <rect x="852" y="28" width="170" height="80" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="937" y="60" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">6 STA / 签核</text>
+        <text x="937" y="82" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">真实 RC</text>
+        <text x="12" y="138" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">第一次跑 DC 的目标是流程走完、能看懂 qor.rpt，不是一次达到流片频率。</text>
+      </svg>
+    </div>
+
+    <h2 id="map">5. GTECH 与映射（DC 内部两步）</h2>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 900 140" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="DC 两步：GTECH 再映射">
+        <rect width="900" height="140" fill="#fffcf6"/>
+        <rect x="20" y="28" width="200" height="70" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="120" y="58" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">RTL .sv</text>
+        <text x="120" y="78" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">analyze + elaborate</text>
+        <rect x="280" y="28" width="220" height="70" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="390" y="58" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">GTECH</text>
+        <text x="390" y="78" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">与 foundry 无关</text>
+        <rect x="560" y="28" width="300" height="70" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="710" y="58" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">compile_ultra</text>
+        <text x="710" y="78" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">映射到 target_library</text>
+      </svg>
+    </div>
+    <p>没有第 2 步只有抽象门；没有第 1 步工具还没读懂代码。本脚本两步都做。</p>
+
+    <h2 id="lib">6. 工艺库是什么</h2>
+    <p>标准单元库（.lib / .db）告诉 DC：每种门延迟、面积、引脚电容。没有库无法映射。</p>
+    <table>
+      <thead><tr><th>文件</th><th>谁提供</th><th>本工程默认</th></tr></thead>
+      <tbody>
+        <tr><td><code>gtech.db</code></td><td>DC 安装目录</td><td>练流程，数字无工艺意义</td></tr>
+        <tr><td>foundry <code>tcbn28hpcplusbwp7t40p140*.db</code></td><td>TSMC 28HPC+ NLDM</td><td>本次已用：TT target / FF min</td></tr>
+        <tr><td><code>dw_foundation.sldb</code></td><td>DC DesignWare</td><td>加减比较器架构</td></tr>
+        <tr><td>SRAM <code>.db</code></td><td>Memory compiler</td><td>第一次用空壳黑盒</td></tr>
+      </tbody>
+    </table>
+    <ul>
+      <li><code>target_library</code>：允许用来<strong>实现</strong>电路的单元。</li>
+      <li><code>link_library</code>：解析例化时<strong>找名字</strong>（须含 <code>*</code> + target + DesignWare）。</li>
+      <li><code>synthetic_library</code>：算术 IP 综合模型。</li>
+    </ul>
+
+    <h2 id="tree">7. syn 目录地图</h2>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 980 280" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="syn 目录结构">
+        <rect width="980" height="280" fill="#fffcf6"/>
+        <rect x="20" y="20" width="120" height="48" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="80" y="50" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">syn/</text>
+        <rect x="200" y="16" width="240" height="70" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="320" y="42" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">dc/</text>
+        <text x="320" y="64" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">run_dc · constraints · tech</text>
+        <rect x="460" y="16" width="220" height="70" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="570" y="42" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">rtl_bb/</text>
+        <text x="570" y="64" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">llc_sram_1rw 空壳</text>
+        <rect x="700" y="16" width="260" height="70" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="830" y="42" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">scripts/</text>
+        <text x="830" y="64" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">run_dc.sh · run_dc.ps1</text>
+        <rect x="200" y="110" width="760" height="70" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="580" y="140" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">跑完才生成</text>
+        <text x="580" y="162" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">work/ · reports/ · netlist/ · logs/</text>
+        <text x="20" y="220" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">说明文档全部在 docs/，不再在 syn/ 维护第二套 HTML。filelist 先 llc_pkg.sv、最后 llc_top.sv。</text>
+        <text x="20" y="244" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">dc/ 内还有 defaults.tcl、tech.tcl.example（真库复制为 tech.tcl，git 忽略）。</text>
+      </svg>
+    </div>
+
+    <h2 id="flow">8. 脚本逐步在干什么</h2>
+    <p>对应 <code>syn/dc/run_dc.tcl</code>：</p>
+    <table>
+      <thead><tr><th>步骤</th><th>命令（概念）</th><th>人话</th></tr></thead>
+      <tbody>
+        <tr><td>准备</td><td><code>source defaults/tech</code>、<code>file mkdir</code></td><td>读旋钮和库路径，建目录</td></tr>
+        <tr><td>分析</td><td><code>analyze -format sverilog</code></td><td>读 .sv，展开 <code>`ifdef</code></td></tr>
+        <tr><td>展开</td><td><code>elaborate llc_top</code></td><td>顶层、参数、generate → GTECH</td></tr>
+        <tr><td>连接</td><td><code>link</code></td><td>例化对上定义；SRAM 对上空壳</td></tr>
+        <tr><td>保护</td><td><code>set_dont_touch</code></td><td>不要优化空壳内部</td></tr>
+        <tr><td>约束</td><td><code>source constraints.tcl</code></td><td>2 ns 一拍、输入已花 30% 周期</td></tr>
+        <tr><td>映射</td><td><code>compile_ultra</code></td><td>真正综合，最耗时</td></tr>
+        <tr><td>改名</td><td><code>change_names</code></td><td>合法 Verilog 标识符</td></tr>
+        <tr><td>写出</td><td><code>write</code> / <code>write_sdc</code></td><td>mapped.v、ddc、sdc</td></tr>
+        <tr><td>报告</td><td><code>report_qor/timing/area</code></td><td>成绩单</td></tr>
+      </tbody>
+    </table>
+    <p><code>filelist.f</code> 必须先 <code>llc_pkg.sv</code>、最后 <code>llc_top.sv</code>。</p>
+
+    <h2 id="params">9. 你要改的参数（defaults.tcl）</h2>
+    <pre><code>dc_shell -no_gui -f syn/dc/run_dc.tcl -x "set SMOKE 0; set CLK_PERIOD_NS 1.5"</code></pre>
+    <table>
+      <thead><tr><th>变量</th><th>默认</th><th>单位 / 取值</th><th>改它会怎样</th></tr></thead>
+      <tbody>
+        <tr><td><code>TOP_MODULE</code></td><td>llc_top</td><td>模块名</td><td>一般不用改</td></tr>
+        <tr><td><code>CLK_NAME</code></td><td>clk</td><td>端口名</td><td>必须和 RTL 一致</td></tr>
+        <tr><td><code>RST_NAME</code></td><td>rst_n</td><td>端口名</td><td>同上</td></tr>
+        <tr><td><code>CLK_PERIOD_NS</code></td><td>2.0</td><td>ns</td><td>越小越难收时序</td></tr>
+        <tr><td><code>IN_DELAY_RATIO</code></td><td>0.30</td><td>占周期</td><td>越大内部预算越少</td></tr>
+        <tr><td><code>OUT_DELAY_RATIO</code></td><td>0.30</td><td>占周期</td><td>输出要更早稳定</td></tr>
+        <tr><td><code>UNCERTAINTY_NS</code></td><td>0.10</td><td>ns</td><td>抖动/粗略 skew</td></tr>
+        <tr><td><code>TRANSITION_NS</code></td><td>0.08</td><td>ns</td><td>边沿快慢假设</td></tr>
+        <tr><td><code>SMOKE</code></td><td>1</td><td>0/1</td><td>1=8KB 练流程；0=完整 2MB</td></tr>
+        <tr><td><code>BLACKBOX_SRAM</code></td><td>1</td><td>0/1</td><td>1=空壳；0=RAM 综合成 FF</td></tr>
+        <tr><td><code>COMPILE_CMD</code></td><td>compile_ultra …</td><td>字符串</td><td>失败可改 <code>compile</code></td></tr>
+      </tbody>
+    </table>
+    <p><code>SMOKE=1</code> 时 analyze 加 <code>LLC_SYN_SMOKE</code>。</p>
+    <div class="note"><code>SMOKE=0</code> 仍会黑盒数据 SRAM，但 tag 按 4×16-way×128 set 的 FF 综合，时间和内存明显上升。</div>
+
+    <h2 id="sdc">10. 时钟约束在算什么</h2>
+    <p>一个周期分给上游、本模块、下游和余量：</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 900 160" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="2ns 时钟预算">
+        <rect width="900" height="160" fill="#fffcf6"/>
+        <rect x="20" y="36" width="860" height="44" rx="6" fill="#efe8d8" stroke="#8a6a3a"/>
+        <rect x="20" y="36" width="200" height="44" rx="6" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="120" y="62" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">in delay 0.60</text>
+        <rect x="220" y="36" width="43" height="44" fill="#ececec" stroke="#ccc"/>
+        <text x="241" y="62" text-anchor="middle" font-size="10" font-family="Consolas, monospace">unc</text>
+        <rect x="263" y="36" width="374" height="44" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="450" y="62" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">内部路径 ≈ 1.90 ns − setup</text>
+        <rect x="637" y="36" width="243" height="44" rx="6" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="758" y="62" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">out delay 0.60</text>
+        <text x="20" y="110" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">周期 2.00 ns − uncertainty 0.10 ns。输入 delay 是信号到达输入脚已花掉的时间；输出 delay 是下游还需要的建立时间。</text>
+        <text x="20" y="134" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">set_false_path -from rst_n：异步复位不当作功能数据路径。AXI valid/ready 不要 false-path。</text>
+      </svg>
+    </div>
+
+    <h2 id="ns">关键路径“吃掉 2.00 ns”是什么意思</h2>
+    <p>2.00 ns 不是芯片里有一个叫 2ns 的延迟，而是 <strong>一拍只给这么长时间</strong>。本次 <code>create_clock -period 2.0</code> = 500 MHz。建立时间：</p>
+    <pre><code>要求到达 = 周期 − uncertainty − 库 setup
+         = 2.00 − 0.10 − 0.01
+         = 1.89 ns
+实际到达 = 1.89 ns   （76 级门 / 约 79 个路径点，原子 ALU）
+slack    = 0.00 ns   ← 刚好踩线</code></pre>
+    <p>这条路径的模块图和门级分段见 <a href="05b_alu.html#crit">05b ALU 电路与关键路径</a>。</p>
+    <p>正 slack 表示还早到；0 表示卡点；负表示这拍内来不及。</p>
+    <table>
+      <thead><tr><th>周期</th><th>频率</th><th>常见场景</th></tr></thead>
+      <tbody>
+        <tr><td>10–100 ns</td><td>10–100 MHz</td><td>MCU、低速外设</td></tr>
+        <tr><td><strong>2 ns</strong></td><td><strong>500 MHz</strong></td><td><strong>28nm 上总线 / LLC / 中速 IP 的第一档目标</strong></td></tr>
+        <tr><td>1 ns</td><td>1 GHz</td><td>28nm 上偏紧，要短组合级</td></tr>
+        <tr><td>0.4–0.5 ns</td><td>2–2.5 GHz</td><td>CPU 核，大量流水</td></tr>
+      </tbody>
+    </table>
+    <p>28HPC+ 7T SVT 一档简单门大约十几到几十皮秒。2 ns 大约能塞几十到一百级门。本 IP 关键路径 76 级、1.89 ns，和这个量级对得上：<strong>500 MHz 对 28nm 不算激进，但这条 ALU 已经把预算用尽</strong>。</p>
+
+    <h2 id="pvt">抖动、温度、电压：为什么很容易违例</h2>
+    <p>WNS 已经是 0.00，有效周期里没有余量。时钟再抖一点、电压再低一点、温度再差一点，建立时间就会立刻变负。</p>
+    <p>这次分析用的是最好说话的条件：角 <strong>TT 0.9V 25C</strong>，线 <strong>ZeroWireload</strong>，并且已经扣了 <code>set_clock_uncertainty 0.10</code>（100 ps，盖抖动/粗略 skew）。</p>
+    <table>
+      <thead><tr><th>变化</th><th>对延迟的大致影响</th><th>相对 0 slack</th></tr></thead>
+      <tbody>
+        <tr><td>100 ps 以内的抖动</td><td>已被 0.10 ns uncertainty 扣过</td><td>报告里已经算过</td></tr>
+        <tr><td>再多 50 ps 周期抖动</td><td>有效周期少 0.05 ns</td><td>马上 WNS ≈ −0.05</td></tr>
+        <tr><td>电压 0.9V → ~0.81V（SS）</td><td>门延迟常涨几十个百分点</td><td>1.89 ns 很容易变成 &gt;2.5 ns</td></tr>
+        <tr><td>125C 慢角</td><td>和低压一起构成 SS</td><td>PDK 里已有 <code>ssg0p81v125c.db</code></td></tr>
+        <tr><td>后端真实 RC</td><td>现在完全没算</td><td>长线会再吃几百 ps</td></tr>
+      </tbody>
+    </table>
+    <p>hold 是反方向：变慢通常让 hold 好过一点。更危险的是快角 + 短路径，本次 FF 上已经是 −0.04 ns，那是 <a href="13_cts.html">CTS（时钟树综合）</a> 要修的，不是这条 ALU 长路径。</p>
+    <div class="note">TT 上 WNS=0 只说明典型室温满血电压刚好够，对抖动/压降/高温几乎没有抵抗力。要扛 PVT，需要加流水、收 ALU、或把周期放松。DC 阶段时钟仍是理想的，见 <a href="13_cts.html">13 CTS</a>。</div>
+
+    <h2 id="tech">11. 本次工艺库（已接上）</h2>
+    <p>PDK 在 <code>G:\software\TSMC28</code>（WSL <code>/mnt/g/software/TSMC28</code>）。用户选了 <strong>7T SVT</strong> <code>tcbn28hpcplusbwp7t40p140</code>。从 NLDM tar 解出三份 <code>.db</code> 到 <code>/home/ray/ic/cell_lib/</code>，<code>syn/dc/tech.tcl</code>（git 忽略）指向它们：</p>
+    <table>
+      <thead><tr><th>角色</th><th>文件</th><th>角</th></tr></thead>
+      <tbody>
+        <tr><td>target（setup）</td><td><code>tcbn28hpcplusbwp7t40p140tt0p9v25c.db</code></td><td>TT 0.9V 25C</td></tr>
+        <tr><td>min（hold）</td><td><code>tcbn28hpcplusbwp7t40p140ffg0p88v0c.db</code></td><td>FF 0.88V 0C</td></tr>
+        <tr><td>备签核 setup</td><td><code>tcbn28hpcplusbwp7t40p140ssg0p81v125c.db</code></td><td>SS 0.81V 125C（未当 target）</td></tr>
+      </tbody>
+    </table>
+    <p>LLC 是核内 IP：<code>target_library</code> 不含 IO。数据 SRAM 仍用 <code>syn/rtl_bb</code> 空壳。产品 SRAM：Memory compiler 生成 <code>.db</code> 后加入 <code>link_library</code>。</p>
+    <p>换库：改 <code>tech.tcl</code> 里的文件名后重新 <code>bash syn/scripts/run_dc.sh</code>。没有 <code>tech.tcl</code> 时脚本退回 <code>tech.tcl.example</code> 的 gtech。</p>
+
+    <h2 id="rpt">12. 如何读报告</h2>
+    <p>本次数字的图标看板在页顶 <a href="#dash">本次看板</a>。原始文件：</p>
+    <table>
+      <thead><tr><th>文件</th><th>用途</th></tr></thead>
+      <tbody>
+        <tr><td><code>syn/reports/qor.rpt</code></td><td>先看：WNS / TNS / Design Area</td></tr>
+        <tr><td><code>syn/reports/timing.rpt</code></td><td>最差 20 条路径</td></tr>
+        <tr><td><code>syn/reports/area.rpt</code></td><td>层次面积</td></tr>
+        <tr><td><code>syn/reports/check_design.rpt</code></td><td>elaborate 后检查</td></tr>
+        <tr><td><code>syn/reports/violations.rpt</code></td><td>约束违例</td></tr>
+        <tr><td><code>syn/netlist/llc_top.mapped.v</code></td><td>门级网表</td></tr>
+        <tr><td><code>syn/logs/dc.log</code></td><td>完整日志</td></tr>
+      </tbody>
+    </table>
+    <ul>
+      <li><strong>WNS</strong>：最差路径余量。≥0 建立过了；负得越多越慢。</li>
+      <li><strong>TNS</strong>：所有违例 slack 之和。</li>
+      <li>LLC 常见大户：tag 比较、FP32 ALU、256 bit 数据通路。</li>
+    </ul>
+    <div class="note">TT + ZeroWireload 下 WNS 为 0 只说明典型角预算贴边。SS 角、真实 RC、全容量几何都会更差。</div>
+
+    <h2 id="faq">13. 常见报错</h2>
+    <table>
+      <thead><tr><th>现象</th><th>原因</th><th>怎么办</th></tr></thead>
+      <tbody>
+        <tr><td><code>dc_shell: command not found</code></td><td>没 source Synopsys</td><td>问实验室要 setup.sh</td></tr>
+        <tr><td><code>Unable to find gtech.db</code></td><td><code>$synopsys_root</code> 不对</td><td>dc_shell 里 <code>echo $synopsys_root</code></td></tr>
+        <tr><td><code>Can't find module llc_pkg</code></td><td>analyze 顺序</td><td>filelist 第一行 llc_pkg.sv</td></tr>
+        <tr><td>elaborate 很久 / 内存爆炸</td><td>SMOKE=0 且没黑盒</td><td>保持 SMOKE 1、BLACKBOX_SRAM 1</td></tr>
+        <tr><td><code>compile_ultra</code> 报 OPT-1317</td><td>gtech 不支持 ultra</td><td>真库下可继续 ultra；gtech 时改 <code>COMPILE_CMD</code> 为 compile</td></tr>
+        <tr><td>大量 latch warning</td><td>组合 always 分支不全</td><td>看 check_design（本 IP 目标无 latch）</td></tr>
+      </tbody>
+    </table>
+    <p>Tcl 注释：<code>run_dc.tcl</code>、<code>defaults.tcl</code>、<code>constraints.tcl</code>、<code>tech.tcl.example</code>。</p>
+    <div class="pager" id="pager"></div>
+  </main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

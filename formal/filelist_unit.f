@@ -1,0 +1,16 @@
++incdir+../rtl/include
+../rtl/include/llc_pkg.sv
+../rtl/llc_rr_arb.sv
+../rtl/llc_fifo.sv
+../rtl/llc_plru.sv
+../rtl/llc_fp32_alu.sv
+../rtl/llc_atomic_alu.sv
+../rtl/llc_csr.sv
+../rtl/llc_cross_split.sv
+fpv/llc_rr_arb_fpv.sv
+fpv/llc_fifo_fpv.sv
+fpv/llc_plru_fpv.sv
+fpv/llc_atomic_alu_fpv.sv
+fpv/llc_csr_fpv.sv
+fpv/llc_cross_split_fpv.sv
+fpv/llc_addr_fpv.sv

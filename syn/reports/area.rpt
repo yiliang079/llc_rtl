@@ -1,0 +1,62 @@
+ 
+****************************************
+Report : area
+Design : llc_top
+Version: V-2023.12-SP1
+Date   : Sun Sep 20 17:29:58 2026
+****************************************
+
+Library(s) Used:
+
+    tcbn28hpcplusbwp7t40p140tt0p9v25c (File: /home/ray/ic/cell_lib/tcbn28hpcplusbwp7t40p140tt0p9v25c.db)
+
+Number of ports:                        21036
+Number of nets:                        101861
+Number of cells:                        81689
+Number of combinational cells:          61796
+Number of sequential cells:             19874
+Number of macros/black boxes:               0
+Number of buf/inv:                      11458
+Number of references:                      18
+
+Combinational area:              29085.910153
+Buf/Inv area:                     2932.061956
+Noncombinational area:           36475.207830
+Macro/Black Box area:                0.000000
+Net Interconnect area:      undefined  (Wire load has zero net area)
+
+Total cell area:                 65561.117984
+Total area:                 undefined
+
+Hierarchical area distribution
+------------------------------
+
+                                  Global cell area            Local cell area
+                                  -------------------  ------------------------------ 
+Hierarchical cell                 Absolute    Percent  Combi-      Noncombi-   Black-
+                                  Total       Total    national    national    boxes   Design
+--------------------------------  ----------  -------  ----------  ----------  ------  ----------------------------
+llc_top                           65561.1180    100.0     15.0920      0.0000  0.0000  llc_top
+g_bank_0__u_bank                  22832.8239     34.8   7152.1380   9726.5979  0.0000  llc_bank_0
+g_bank_0__u_bank/u_alu             2065.6440      3.2   1302.0280      0.0000  0.0000  llc_atomic_alu_0
+g_bank_0__u_bank/u_alu/u_fp         763.6160      1.2    763.6160      0.0000  0.0000  llc_fp32_alu_0
+g_bank_0__u_bank/u_data             182.2800      0.3    180.4180      1.8620  0.0000  llc_data_array_0
+g_bank_0__u_bank/u_plru              58.2120      0.1     28.4200     29.7920  0.0000  llc_plru_00000002_00000010_0
+g_bank_0__u_bank/u_tag             3647.9520      5.6   1256.7520   2391.2000  0.0000  llc_tag_array_0
+g_bank_0__u_rfifo                  3924.0180      6.0   1471.9600   2452.0580  0.0000  llc_fifo_DW372_DEPTH4_0
+u_csr                               199.4300      0.3     80.1640    119.2660  0.0000  llc_csr_0
+u_marb                                4.0180      0.0      4.0180      0.0000  0.0000  llc_mem_arb_0
+u_marb/u_dem                          0.0000      0.0      0.0000      0.0000  0.0000  llc_rr_arb_00000001_1
+u_marb/u_lt                           0.0000      0.0      0.0000      0.0000  0.0000  llc_rr_arb_00000001_0
+u_marb/u_wb                           0.0000      0.0      0.0000      0.0000  0.0000  llc_rr_arb_00000001_2
+u_mst                             12938.0580     19.7   4661.3700   8276.6879  0.0000  llc_axi_master_0
+u_rarb                                0.0000      0.0      0.0000      0.0000  0.0000  llc_rr_arb_00000001_3
+u_rob                             12107.4100     18.5   6134.1141   5973.2960  0.0000  llc_id_reorder_0
+u_slv                              9395.6520     14.3   3130.1200   2916.6760  0.0000  llc_axi_slave_0
+u_slv/u_ar_f                       1580.4460      2.4    575.5540   1004.8920  0.0000  llc_fifo_DW87_DEPTH8_0
+u_slv/u_aw_f                       1768.4100      2.7    643.5660   1124.8440  0.0000  llc_fifo_DW87_DEPTH8_1
+u_split                            4144.6160      6.3   1686.5800   2458.0360  0.0000  llc_cross_split_0
+--------------------------------  ----------  -------  ----------  ----------  ------  ----------------------------
+Total                                                  29085.9102  36475.2078  0.0000
+
+1

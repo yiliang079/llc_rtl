@@ -1,0 +1,30 @@
+ 
+****************************************
+Report : clocks
+Design : llc_top
+Version: V-2023.12-SP1
+Date   : Sun Sep 20 17:30:02 2026
+****************************************
+
+Attributes:
+    d - dont_touch_network
+    f - fix_hold
+    p - propagated_clock
+    G - generated_clock
+    g - lib_generated_clock
+
+Clock          Period   Waveform            Attrs     Sources
+--------------------------------------------------------------------------------
+clk              2.00   {0 1}               d         {clk}
+--------------------------------------------------------------------------------
+
+
+Clock Groups :
+
+Total logically exclusive groups: 0
+
+Total physically exclusive groups: 0
+
+Total asynchronous groups: 0
+
+1

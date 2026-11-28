@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>00 设计目标 · LLC RTL</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">LLC RTL</div>
+    <h1>Last Level Cache</h1>
+    <div class="tag">AXI5 · PIPT · Sectored</div>
+    <nav id="nav"></nav>
+  </aside>
+  <main>
+    <div class="crumb">文档 / 设计</div>
+    <h1 class="page">00 设计目标：这颗 LLC 在解决什么</h1>
+    <p class="lead">给没写过 cache 的人。先弄清「内存很慢、cache 是近处的复印件」，再看本 IP 的五条选择：多 bank 并行、扇区填充、256B 行、PIPT/保序/硬件拆分、cache 内原子。</p>
+    <div class="jump">
+      <a href="#cache">cache 是什么</a>
+      <a href="#bw">高带宽</a>
+      <a href="#sector">少浪费</a>
+      <a href="#ddr">DDR 一次 burst 多大</a>
+      <a href="#line">256B line</a>
+      <a href="#corr">正确性</a>
+      <a href="#atom">加速 RMW</a>
+      <a href="#words">名词</a>
+    </div>
+
+    <h2 id="cache">先花两分钟：没有 cache 会怎样</h2>
+    <p>CPU、NPU、DMA 算得很快，DRAM（DDR）离得远、一次开门贵。若每次 load/store 都打到 DDR，芯片大部分时间在等内存。Cache 是片上的一小块 SRAM：把最近用过的数据复印一份放在身边。下次再访问同一块，直接从复印件拿，这叫 <strong>命中（hit）</strong>；复印件里没有，再去 DDR 拉一份进来，叫 <strong>缺失（miss）</strong>。</p>
+    <p>本 IP 是 <strong>Last Level Cache</strong>：片上最后一级。命中由它返回；缺失由它向 DDR 填充。它下面不再有 cache，所以填充粒度和 DDR burst、DRAM 行缓冲怎么对齐，直接决定带宽和浪费。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 220" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="没有 cache 和有 LLC">
+        <rect width="1040" height="220" fill="#fffcf6"/>
+        <rect x="20" y="36" width="140" height="70" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="90" y="66" text-anchor="middle" font-size="14" font-weight="700">主机</text>
+        <text x="90" y="88" text-anchor="middle" font-size="11" fill="#5c564c">CPU / NPU / DMA</text>
+        <path d="M160 71 H220" fill="none" stroke="#b5471a" stroke-width="2"/>
+        <rect x="220" y="36" width="200" height="70" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="320" y="66" text-anchor="middle" font-size="14" font-weight="700">没有 cache</text>
+        <text x="320" y="88" text-anchor="middle" font-size="11" fill="#5c564c">每笔都去 DDR</text>
+        <path d="M420 71 H480" fill="none" stroke="#b5471a" stroke-width="2"/>
+        <rect x="480" y="36" width="200" height="70" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="580" y="66" text-anchor="middle" font-size="14" font-weight="700">DDR</text>
+        <text x="580" y="88" text-anchor="middle" font-size="11" fill="#5c564c">远 · 开门贵</text>
+        <text x="20" y="24" font-size="12" fill="#5c564c">慢路径：每次访问都付一次 DRAM 延迟</text>
+        <rect x="20" y="130" width="140" height="70" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="90" y="160" text-anchor="middle" font-size="14" font-weight="700">主机</text>
+        <path d="M160 165 H220" fill="none" stroke="#1f4d3a" stroke-width="2"/>
+        <rect x="220" y="130" width="200" height="70" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="320" y="160" text-anchor="middle" font-size="14" font-weight="700">本 IP · LLC</text>
+        <text x="320" y="182" text-anchor="middle" font-size="11" fill="#5c564c">命中就地返回</text>
+        <path d="M420 165 H480" fill="none" stroke="#1f4d3a" stroke-width="2"/>
+        <rect x="480" y="130" width="200" height="70" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="580" y="160" text-anchor="middle" font-size="14" font-weight="700">DDR</text>
+        <text x="580" y="182" text-anchor="middle" font-size="11" fill="#5c564c">只在 miss 时填</text>
+        <text x="720" y="154" font-size="12" fill="#5c564c">快路径：复印件在片上</text>
+        <text x="720" y="176" font-size="12" fill="#5c564c">慢路径：缺了再开门</text>
+      </svg>
+      <p class="cap">Cache 不发明数据，只把「最近可能还要用」的复印件放近处。本 IP 管最后一级复印件，以及复印件和 DDR 之间怎么搬。</p>
+    </div>
+    <p>复印件不是按字节散着放，而是按固定大小的块。<strong>Line（行）</strong>是目录的单位：一条 256B，共享一个 tag（「这是哪块物理内存」）。<strong>Sector（扇区）</strong>是填充/脏的单位：一行里两块 128B，可以一块有、一块没有。主机一次 AXI 传输往往只有 32B（一个 beat），但 miss 时不会只拉 32B——DDR 开门一次，多拉一点更划算；拉整行 256B 又常常浪费。五条设计目标都是在「快、省、对」之间选折中。</p>
+
+    <h2 id="bw">1. 高带宽：多 bank 并行 + line 交错</h2>
+    <p>一块 SRAM 通常一拍只能读写一个地址。四个主机同时访问四个不同地址，若它们落在同一块 SRAM 上，就得排队，带宽变成 1/4。解决办法是把 cache <strong>切成几家互不抢端口的店</strong>，叫 <strong>bank</strong>。默认 4 个 bank，各有自己的 tag/data/控制器，只要四笔请求落到四个不同 bank，就可以同一拍并行做。</p>
+    <p>问题变成：怎么保证「连续访问」真的落到不同 bank，而不是全挤进 bank 0？答案是 <strong>按 256B line 交错</strong>：地址的 <code>[9:8]</code> 当 bank 号。相邻两条 line（相差 0x100）轮流进 bank 0→1→2→3。DMA 扫一段连续物理内存时，四家店同时开工。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 340" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="交错与不交错">
+        <rect width="1040" height="340" fill="#fffcf6"/>
+        <text x="20" y="24" font-size="13" fill="#5c564c">不交错：连续 256B 全进同一 bank，三家店闲着</text>
+        <rect x="20" y="40" width="160" height="56" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="100" y="74" text-anchor="middle" font-size="13">0x0000</text>
+        <rect x="200" y="40" width="160" height="56" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="280" y="74" text-anchor="middle" font-size="13">0x0100</text>
+        <rect x="380" y="40" width="160" height="56" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="460" y="74" text-anchor="middle" font-size="13">0x0200</text>
+        <rect x="560" y="40" width="160" height="56" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="640" y="74" text-anchor="middle" font-size="13">0x0300</text>
+        <text x="760" y="74" font-size="13" fill="#b5471a">全部 → bank 0 · 串行</text>
+        <text x="20" y="128" font-size="13" fill="#5c564c">本 IP：bank = addr[9:8]，步长 0x100，四拍变一拍宽</text>
+        <rect x="20" y="148" width="220" height="72" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="130" y="178" text-anchor="middle" font-size="14" font-weight="700">bank 0</text>
+        <text x="130" y="200" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Consolas, monospace">0x0000 · 0x0400</text>
+        <rect x="260" y="148" width="220" height="72" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="370" y="178" text-anchor="middle" font-size="14" font-weight="700">bank 1</text>
+        <text x="370" y="200" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Consolas, monospace">0x0100 · 0x0500</text>
+        <rect x="500" y="148" width="220" height="72" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="610" y="178" text-anchor="middle" font-size="14" font-weight="700">bank 2</text>
+        <text x="610" y="200" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Consolas, monospace">0x0200 · 0x0600</text>
+        <rect x="740" y="148" width="220" height="72" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="850" y="178" text-anchor="middle" font-size="14" font-weight="700">bank 3</text>
+        <text x="850" y="200" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Consolas, monospace">0x0300 · 0x0700</text>
+        <text x="20" y="256" font-size="13" fill="#5c564c">同一 256B line 的两个 128B sector 只差 bit[7]，必须进同一个 bank，共享一份 tag。</text>
+        <text x="20" y="280" font-size="13" fill="#5c564c">否则「一行两个扇区」会拆到两家店，目录对不齐，替换/脏位也会各管各的。</text>
+        <text x="20" y="316" font-size="12" fill="#5c564c">位域细节见 04。4 个独立 bank FSM 见 02。</text>
+      </svg>
+      <p class="cap">交错粒度是 line 不是 beat：保证并行的是「连续的 256B 块」，不是 32B 拍。同一行的两扇区故意不分家。</p>
+    </div>
+    <div class="ok">没有多 bank：SRAM 端口是瓶颈。没有交错：多 bank 也闲着。两件要一起做。</div>
+
+    <h2 id="sector">2. 少浪费：sectored cache，miss 只填 128B</h2>
+    <p>Miss 时必须向 DDR 要数据。要多少？</p>
+    <ul>
+      <li>只拉你碰到的 32B：DDR 开门成本摊不薄，命令数暴涨。</li>
+      <li>拉整条 256B line：若程序只用了前 40 字节，多搬了 200 多字节，占带宽、占 SRAM、把可能有用的旧行挤出去。</li>
+    </ul>
+    <p><strong>Sectored</strong> 的意思：目录仍按 256B 一行（一个 tag），但 <strong>Valid/Dirty 按 128B 扇区各记一份</strong>。Miss 只填充被碰到的那一扇。另一扇可以继续无效；以后真访问到再填。填充永远从 <code>sector_align(addr)</code>（低 7 位清零）开始传 4 个 32B beat = 128B。</p>
+    <p>128B 不是随便选的：主流 DRAM <strong>一次原生 burst 多半是 64B</strong>（见 <a href="#ddr">下面对照</a>）。LLC 一次 fill = <strong>两次</strong>这样的量子，仍对齐同一 row 上的连续列，控制器不用为 32B 零碎开门。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="扇区填充">
+        <rect width="1040" height="300" fill="#fffcf6"/>
+        <text x="20" y="24" font-size="13" fill="#5c564c">一条 256B line = sector0 [0x00..0x7F] + sector1 [0x80..0xFF]</text>
+        <rect x="20" y="44" width="480" height="70" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="260" y="74" text-anchor="middle" font-size="14" font-weight="700">sector 0 · 128B</text>
+        <text x="260" y="96" text-anchor="middle" font-size="12" fill="#5c564c">Valid=1  Dirty=0  ← 这次 miss 只填它</text>
+        <rect x="500" y="44" width="480" height="70" rx="8" fill="#efe8d8" stroke="#6a5a3a" stroke-dasharray="6 4"/>
+        <text x="740" y="74" text-anchor="middle" font-size="14" font-weight="700">sector 1 · 128B</text>
+        <text x="740" y="96" text-anchor="middle" font-size="12" fill="#5c564c">Valid=0  还没碰到，不填</text>
+        <text x="20" y="148" font-size="13" fill="#5c564c">主机读 addr=0x10（size=5，一个 32B beat）</text>
+        <path d="M80 168 V200 H260" fill="none" stroke="#1f4d3a" stroke-width="2"/>
+        <rect x="20" y="200" width="200" height="56" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="120" y="234" text-anchor="middle" font-size="13">主机只要 32B</text>
+        <rect x="260" y="200" width="280" height="56" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="400" y="234" text-anchor="middle" font-size="13">LLC 向 DDR 要 128B</text>
+        <rect x="580" y="200" width="400" height="56" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="780" y="234" text-anchor="middle" font-size="13">不拉另外 128B，省一次 burst</text>
+        <text x="20" y="280" font-size="12" fill="#5c564c">对照：非扇区 cache 会把整行 256B 都拉回来。本 IP 的 fill 永远 4 beat，见 llc_axi_master / VP22。</text>
+      </svg>
+      <p class="cap">「少浪费」浪费的是 DDR 带宽和 cache 容量，不是正确性：没填的扇区下次 miss 再填即可。</p>
+    </div>
+    <div class="note">软件不必按 128B 对齐访问。硬件会把任意地址收到扇区起点再填。跨扇区的单次访问由下面第 4 条拆开，见 <a href="04_address_mapping.html">04</a> 的 <code>sector_align</code> / <code>crosses_sector</code>。</div>
+
+    <h3 id="ddr">主流 DDR 一次到底吐多大、什么格式</h3>
+    <p>三层不要混。Samsung / SK hynix / Micron 卖的是 <strong>JEDEC 颗粒</strong>，不会吐 AXI 事务。Synopsys uMCTL2、Cadence Denali、ARM DMC 这类 <strong>控制器 IP</strong> 才在 SoC 侧收 AXI/CHI，在颗粒侧发 ACT/RD/WR/PRE。PHY 中间走 DFI。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 160" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="LLC 到 DRAM 的三层">
+        <rect width="1040" height="160" fill="#fffcf6"/>
+        <rect x="16" y="28" width="230" height="80" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="131" y="62" text-anchor="middle" font-size="14" font-weight="700">本 LLC</text>
+        <text x="131" y="86" text-anchor="middle" font-size="12" fill="#5c564c">AXI5 · 256b · fill 4 beat</text>
+        <rect x="270" y="28" width="250" height="80" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="395" y="62" text-anchor="middle" font-size="14" font-weight="700">DDR 控制器</text>
+        <text x="395" y="86" text-anchor="middle" font-size="12" fill="#5c564c">AXI/CHI 入 · 调度 · DFI 出</text>
+        <rect x="544" y="28" width="220" height="80" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="654" y="62" text-anchor="middle" font-size="14" font-weight="700">PHY</text>
+        <text x="654" y="86" text-anchor="middle" font-size="12" fill="#5c564c">CK / CA / DQ</text>
+        <rect x="788" y="28" width="236" height="80" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="906" y="62" text-anchor="middle" font-size="14" font-weight="700">颗粒</text>
+        <text x="906" y="86" text-anchor="middle" font-size="12" fill="#5c564c">ACT + RD/WR · BL 拍 DQ</text>
+        <text x="16" y="136" font-size="12" fill="#5c564c">字节数 =（通道 DQ 位数 ÷ 8）× burst length。控制器再把 AXI 切/拼成这个量子。</text>
+      </svg>
+      <p class="cap">「厂商输出」若指颗粒：格式是命令总线 + 连续 DQ，不是 AW/AR。若指控制器给 LLC：才是 AXI INCR/WRAP。</p>
+    </div>
+    <table>
+      <thead><tr><th>标准</th><th>常见通道</th><th>原生 BL</th><th>一次 burst 字节</th><th>本 IP 128B fill 合几次</th></tr></thead>
+      <tbody>
+        <tr><td>DDR4</td><td>DIMM 64b</td><td>BL8（可 BC4）</td><td><strong>64B</strong>（chop 32B）</td><td>2 × BL8</td></tr>
+        <tr><td>DDR5</td><td>子通道 32b ×2</td><td>BL16（可 BC8）</td><td>每子通道 <strong>64B</strong></td><td>同一子通道 2 × BL16</td></tr>
+        <tr><td>LPDDR4/4X</td><td>每通道 x16</td><td>BL16</td><td>32B；x32 拼起来 64B</td><td>x32 上 2 × 64B</td></tr>
+        <tr><td>LPDDR5/5X</td><td>每通道 x16</td><td>BL16 或 BL32</td><td>32B 或 <strong>64B</strong>；x32 封装则 64B / 128B</td><td>常为 2 × 64B，或 x32+BL32 的 1 次 128B</td></tr>
+      </tbody>
+    </table>
+    <p>x86 / 多数 ARM CPU 的 cache line 也是 <strong>64B</strong>，所以 JEDEC 把「一次读/写的最小有效载荷」钉在 64B：DDR4 用 64b×BL8，DDR5 把总线拆成 32b 但把 BL 加倍，载荷不变。手机侧通道更窄（x16），靠 BL16/32 凑到 32/64B。</p>
+    <p>控制器（SNPS / Cadence / ARM）给 SoC 的事务一般是：</p>
+    <ul>
+      <li><strong>格式</strong>：AXI3/4/5 或 CHI。读/写分离通道；突发类型 INCR（DMA/LLC fill）或 WRAP（CPU 取 line）。</li>
+      <li><strong>数据宽</strong>：可配 64/128/256/512b。本 LLC 后端是 256b，一拍 32B。</li>
+      <li><strong>长度</strong>：调度器按 64B 对齐切成 DRAM 量子。AMD 一类 MC 文档把 64/128/256B 叫 1/2/4 个 access quantum。CPU 缺线常发 64B WRAP；本 LLC fill 发 <code>ARLEN=3</code>（4×32B=128B）INCR，正好两个量子、同一 row 连续列。</li>
+    </ul>
+    <div class="ok">所以文档里说的「对齐典型 DDR burst」应读成：对齐 <strong>64B 量子</strong>，一次 fill 发 <strong>两枪</strong>，不是「颗粒原生就是 128B」。256B 写回则是四枪，仍宜留在同一 DRAM row 上。</div>
+
+    <h2 id="line">3. 为什么还要 256B line：DRAM row-buffer</h2>
+    <p>既然 miss 只填 128B，为什么目录不做成 128B 一行、省掉 sector 这层？因为 <strong>DRAM 不是按字节随机的抽屉</strong>，而是一张大表：先打开一整 <strong>row（行）</strong> 到 row-buffer，再从 buffer 里 burst 出数据。开门（activate）贵，已经打开的 row 上再读/写便宜。关错行再开另一行（row miss）又贵一次。</p>
+    <p>物理上相邻的 256B，很大概率落在同一条 DRAM row 上。本 IP 把 <strong>目录粒度</strong>做成 256B：</p>
+    <ul>
+      <li>同一 line 的两个 sector 共享 tag，替换时一起考虑，空间局部性留在同一行。</li>
+      <li>两扇都脏时，可以合并成一次 256B 写回（8 beat），少发一条 DDR 命令，并留在同一 row-buffer 里。</li>
+      <li>程序若接下来就用另一半 128B，tag 已在，只需再填一扇，不必重新查一套目录。</li>
+    </ul>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 280" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="DRAM row 与 256B line">
+        <rect width="1040" height="280" fill="#fffcf6"/>
+        <rect x="20" y="36" width="1000" height="80" rx="10" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="520" y="70" text-anchor="middle" font-size="15" font-weight="700">一条已打开的 DRAM row（row-buffer 里）</text>
+        <text x="520" y="94" text-anchor="middle" font-size="12" fill="#5c564c">开门一次，后面的 burst 便宜</text>
+        <rect x="80" y="140" width="400" height="70" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="280" y="170" text-anchor="middle" font-size="14" font-weight="700">sector 0 · 128B fill / WB</text>
+        <text x="280" y="192" text-anchor="middle" font-size="12" fill="#5c564c">对齐一次典型 DDR burst</text>
+        <rect x="500" y="140" width="400" height="70" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="700" y="170" text-anchor="middle" font-size="14" font-weight="700">sector 1 · 128B</text>
+        <text x="700" y="192" text-anchor="middle" font-size="12" fill="#5c564c">同 line，常在同一 row</text>
+        <text x="80" y="240" font-size="13" fill="#5c564c">两扇都脏 → 一次 256B 写回，仍在这行上。目录按 256B，搬运按 128B：局部性留下，浪费去掉。</text>
+      </svg>
+      <p class="cap">Line 管「这是哪一块、一起换不换」；sector 管「这次搬多少、哪半脏」。两套粒度叠在一起。</p>
+    </div>
+    <table>
+      <thead><tr><th></th><th>目录 / 替换</th><th>填充</th><th>写回</th></tr></thead>
+      <tbody>
+        <tr><td>粒度</td><td>256B line（一个 tag，16-way）</td><td>只填碰到的 128B</td><td>脏扇区 128B；两扇都脏可合并 256B</td></tr>
+        <tr><td>对齐</td><td><code>line_align</code> 清低 8 位</td><td><code>sector_align</code> 清低 7 位</td><td>同左</td></tr>
+        <tr><td>目的</td><td>同一 DRAM row 上的空间局部性</td><td>对齐典型 burst，少搬没用的半行</td><td>少命令、吃 row-buffer</td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="corr">4. 正确性：PIPT、同 ID 保序、硬件拆分</h2>
+    <p>带宽和省流量都不能破坏「软件以为的内存」。三条硬约束。</p>
+
+    <h3>4.1 PIPT：无别名，切进程不用 flush LLC</h3>
+    <p>CPU 给程序看的是 <strong>虚拟地址（VA）</strong>，真正找内存用的是 <strong>物理地址（PA）</strong>。中间隔着页表。Cache 用哪套地址当「抽屉号」（index）和「门牌」（tag），会引出别名：</p>
+    <ul>
+      <li><strong>VIVT / VIPT</strong>：用虚拟位当 index。两个进程把同一物理页映射到不同 VA，cache 里可能出现 <strong>两份复印件</strong>（synonym）。写一份、另一份还是旧的。切进程往往要 flush。</li>
+      <li><strong>PIPT</strong>（本 IP）：index 和 tag 都来自物理地址。同一物理行在 LLC 里只有一份。OS 改页表、两个进程共享一页，看到的是同一行。上下文切换 <strong>不必</strong>冲掉 LLC。</li>
+    </ul>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 240" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="别名与 PIPT">
+        <rect width="1040" height="240" fill="#fffcf6"/>
+        <text x="20" y="24" font-size="13" fill="#5c564c">虚拟别名：两个 VA 指向同一 PA，VIPT 可能存两份</text>
+        <rect x="20" y="40" width="140" height="56" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="90" y="74" text-anchor="middle" font-size="13">进程 A VA1</text>
+        <rect x="180" y="40" width="140" height="56" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="250" y="74" text-anchor="middle" font-size="13">进程 B VA2</text>
+        <path d="M90 96 V120 H320" fill="none" stroke="#b5471a" stroke-width="1.6"/>
+        <path d="M250 96 V120" fill="none" stroke="#b5471a" stroke-width="1.6"/>
+        <rect x="280" y="120" width="160" height="48" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="360" y="150" text-anchor="middle" font-size="13">同一物理页</text>
+        <rect x="520" y="40" width="200" height="56" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="620" y="64" text-anchor="middle" font-size="13" font-weight="700">VIPT 危险</text>
+        <text x="620" y="82" text-anchor="middle" font-size="11" fill="#5c564c">两份复印件，写一份漏一份</text>
+        <rect x="760" y="40" width="250" height="56" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="885" y="64" text-anchor="middle" font-size="13" font-weight="700">PIPT 本 IP</text>
+        <text x="885" y="82" text-anchor="middle" font-size="11" fill="#5c564c">只按 PA 建一行</text>
+        <text x="20" y="200" font-size="13" fill="#5c564c">本 LLC 挂在 MMU 之后：进来的 AXI 地址已经是物理地址。index=PA[16:10]，tag=PA[47:17]。</text>
+        <text x="20" y="224" font-size="12" fill="#5c564c">它不实现 ACE snoop。多主机要靠互连的写可见序；接 ACE 需在 IP 外加 snoop 过滤器。见 01 §5。</text>
+      </svg>
+      <p class="cap">「无别名」指同一物理行不会因不同 VA 在 LLC 里复制两份。不是说它实现了全系统 MESI。</p>
+    </div>
+
+    <h3>4.2 同 AXI ID 保序：bank 可乱序做完，吐给主机时必须按号</h3>
+    <p>AXI 允许不同 ID 的事务乱序完成（这才能吃到多 bank 并行），但 <strong>同一个 AxID</strong> 的读数据 / 写响应必须按发出顺序回来。否则软件以为「先写再读」看到的是旧值，或 DMA 描述符乱序提交。</p>
+    <p>请求进不同 bank 后，hit/miss 快慢不同，完成顺序会打乱。<code>llc_id_reorder</code> 给每个 beat 编 <code>seq</code>，完成时按 {ID, seq} 排队弹出，再交给 AXI R/B。不同 ID 之间不排队。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="同 ID 保序波形">
+        <rect width="1040" height="200" fill="#fffcf6"/>
+        <text x="20" y="28" font-size="12" fill="#5c564c" font-family="Consolas, monospace">同一 ID 发出 beat0 再 beat1</text>
+        <text x="20" y="70" font-size="11" fill="#5c564c" font-family="Consolas, monospace">bank 完成</text>
+        <path d="M160 78 H360" fill="none" stroke="#8a6a3a" stroke-width="8" stroke-linecap="round"/>
+        <text x="260" y="64" text-anchor="middle" font-size="11">beat1 先做完</text>
+        <path d="M400 78 H720" fill="none" stroke="#1f4d3a" stroke-width="8" stroke-linecap="round"/>
+        <text x="560" y="64" text-anchor="middle" font-size="11">beat0 后做完</text>
+        <text x="20" y="120" font-size="11" fill="#5c564c" font-family="Consolas, monospace">R 通道</text>
+        <path d="M160 128 H400" fill="none" stroke="#1f4d3a" stroke-width="8" stroke-linecap="round"/>
+        <text x="280" y="152" text-anchor="middle" font-size="11">先吐 beat0</text>
+        <path d="M420 128 H640" fill="none" stroke="#8a6a3a" stroke-width="8" stroke-linecap="round"/>
+        <text x="530" y="152" text-anchor="middle" font-size="11">再吐 beat1</text>
+        <text x="680" y="124" font-size="12" fill="#5c564c">reorder 按 seq 挡着，不把先做完的 1 提前给主机</text>
+      </svg>
+      <p class="cap">内部乱序是为了吞吐；对外同 ID 仍是 FIFO。不同 ID 可以交叉。详见 <a href="05_protocol_atomics.html">05 §2</a>。</p>
+    </div>
+
+    <h3>4.3 跨 sector / line：软件可以给未对齐地址，硬件拆成两次 cache 操作</h3>
+    <p>AXI 允许一拍数据跨过 128B 或 256B 边界（例如地址 0x7F、size=1，两个字节分属两个扇区）。Cache 的 tag/data 按扇区切，一次查表装不下两扇。本 IP 的 <code>llc_cross_split</code> 把这一拍拆成两次内部请求，读则拼回一拍给主机。跨边界的 <strong>原子</strong>无法保证 RMW 只碰一行，直接回 SLVERR，不发后级。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 180" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="跨扇区拆分">
+        <rect width="1040" height="180" fill="#fffcf6"/>
+        <rect x="20" y="36" width="200" height="64" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="120" y="62" text-anchor="middle" font-size="13" font-weight="700">一拍 AXI</text>
+        <text x="120" y="82" text-anchor="middle" font-size="11" fill="#5c564c">addr=0x7F size≥1</text>
+        <path d="M220 68 H280" fill="none" stroke="#1c1915" stroke-width="1.5"/>
+        <rect x="280" y="20" width="220" height="96" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="390" y="50" text-anchor="middle" font-size="13" font-weight="700">cross_split</text>
+        <text x="390" y="72" text-anchor="middle" font-size="11" fill="#5c564c">op0 落在 sector 0</text>
+        <text x="390" y="92" text-anchor="middle" font-size="11" fill="#5c564c">op1 落在 sector 1</text>
+        <path d="M500 68 H560" fill="none" stroke="#1c1915" stroke-width="1.5"/>
+        <rect x="560" y="20" width="200" height="96" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="660" y="56" text-anchor="middle" font-size="13" font-weight="700">两次 cache op</text>
+        <text x="660" y="80" text-anchor="middle" font-size="11" fill="#5c564c">再 merge 成一拍 R</text>
+        <rect x="800" y="20" width="220" height="96" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="910" y="56" text-anchor="middle" font-size="13" font-weight="700">若是原子</text>
+        <text x="910" y="80" text-anchor="middle" font-size="11" fill="#5c564c">SLVERR，不拆执行</text>
+      </svg>
+      <p class="cap">软件可以不对齐；原子必须对齐且不跨 128B。Formal FPV06/07 证对齐函数和 SLVERR 编码。</p>
+    </div>
+
+    <h2 id="atom">5. 加速：AXI5 整数原子 + FP32 原子在 cache 内做 RMW</h2>
+    <p><strong>RMW（Read-Modify-Write）</strong> 是「读出旧值、改一下、写回去」必须看起来像一笔。典型：多个核对同一计数器 +1，或多个 AI 核往同一个 FP32 累加器加。软件若自己 load → add → store：</p>
+    <ul>
+      <li>中间会被别人插入，丢更新（要加锁，锁本身又是一串内存访问）。</li>
+      <li>数据若不在 cache，每次 RMW 至少一次 miss 填 + 一次写回，往返 DDR。</li>
+    </ul>
+    <p>AXI5 的 <strong>ATOP</strong> 把「加 / 与清 / 异或 / 置位 / 交换 / 比较交换」编码在写事务上。本 IP 在 <strong>已经拿到的 cache 行</strong>（命中，或 miss 填完 128B 之后）上用 <code>llc_atomic_alu</code> 改那一个 32/64b 域，再写回 SRAM、置 dirty。<a href="02_microarchitecture.html#mshr">MSHR</a> 占住该行时，别人进不来，所以 RMW 原子。主机不必把这条链路拆到 DDR。</p>
+    <p>FP32 不是 AXI 标准原子，用 <code>AWUSER[3]</code> 打开，做 FADD/FMIN/FMAX。多核往同一累加器 atomic add，不用锁、不用把部分和写到 DDR 再读回来。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 280" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="软件 RMW 与 cache 内原子">
+        <rect width="1040" height="280" fill="#fffcf6"/>
+        <text x="20" y="24" font-size="13" fill="#5c564c">软件自己拆 RMW（慢，且要锁）</text>
+        <rect x="20" y="40" width="110" height="48" rx="6" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="75" y="70" text-anchor="middle" font-size="12">load</text>
+        <rect x="150" y="40" width="110" height="48" rx="6" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="205" y="70" text-anchor="middle" font-size="12">add</text>
+        <rect x="280" y="40" width="110" height="48" rx="6" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="335" y="70" text-anchor="middle" font-size="12">store</text>
+        <text x="410" y="70" font-size="12" fill="#b5471a">中间可能 miss 两次 DDR · 还要锁</text>
+        <text x="20" y="120" font-size="13" fill="#5c564c">本 IP：一笔 AXI 原子，ALU 在行上做完</text>
+        <rect x="20" y="140" width="160" height="56" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="100" y="174" text-anchor="middle" font-size="13">AW + ATOP</text>
+        <rect x="210" y="140" width="180" height="56" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="300" y="174" text-anchor="middle" font-size="13">hit 或 128B fill</text>
+        <rect x="420" y="140" width="200" height="56" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="520" y="174" text-anchor="middle" font-size="13">ALU 改 32b lane</text>
+        <rect x="650" y="140" width="180" height="56" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="740" y="174" text-anchor="middle" font-size="13">写回 SRAM</text>
+        <rect x="860" y="140" width="160" height="56" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="940" y="174" text-anchor="middle" font-size="13">B / 旧值 R</text>
+        <text x="20" y="230" font-size="13" fill="#5c564c">Load/Swap/Cmp 在 R 上回旧值；Store 只回 B。邻 lane 不动（formal FPV04）。</text>
+        <text x="20" y="254" font-size="12" fill="#5c564c">跨扇区原子直接 SLVERR。编码见 05。不要用软件把同一 RMW 再拆成对 DDR 的 load/store。</text>
+      </svg>
+      <p class="cap">「加速」加速的是同步和往返，不是把 FP32 算得比 CPU 更快。ALU 很浅，省的是锁和 DDR。</p>
+    </div>
+
+    <h2 id="words">对照表与名词</h2>
+    <table>
+      <thead><tr><th>目标</th><th>一句话</th><th>没有它会怎样</th><th>往哪读</th></tr></thead>
+      <tbody>
+        <tr><td>高带宽</td><td>4 bank + 按 256B 交错</td><td>连续 DMA 打进同一 SRAM 口，串行</td><td><a href="04_address_mapping.html">04 交错</a> · <a href="02_microarchitecture.html">02 bank</a></td></tr>
+        <tr><td>少浪费</td><td>miss 只填碰到的 128B</td><td>每次 miss 拉整行 256B，挤掉有用数据</td><td><a href="04_address_mapping.html">04 对齐</a> · 01 写策略</td></tr>
+        <tr><td>256B line</td><td>目录按行，吃同一 DRAM row</td><td>两扇各开一行，或写回命令翻倍</td><td>01 容量 · master 8 beat WB</td></tr>
+        <tr><td>正确性</td><td>PIPT 一份复印件；同 ID 按号吐；跨界硬件拆</td><td>别名脏数据、响应乱序、半行写错</td><td><a href="05_protocol_atomics.html">05</a> · <a href="23_formal.html">23 Formal</a></td></tr>
+        <tr><td>加速</td><td>ATOP / FP32 在行上 RMW</td><td>软件加锁，或 RMW 打到 DDR</td><td><a href="05_protocol_atomics.html">05 原子</a></td></tr>
+      </tbody>
+    </table>
+    <table>
+      <thead><tr><th>词</th><th>在本 IP 里的意思</th></tr></thead>
+      <tbody>
+        <tr><td>hit / miss</td><td>复印件在 / 不在。miss 向 DDR fill 一个 sector</td></tr>
+        <tr><td>line</td><td>256B，一个 tag，替换单位</td></tr>
+        <tr><td>sector</td><td>128B，Valid/Dirty/fill 单位</td></tr>
+        <tr><td>bank</td><td>一套独立的 tag+data+FSM。addr[9:8]</td></tr>
+        <tr><td>beat</td><td>AXI 一拍数据，这里 32B。sector=4 beat，line=8 beat</td></tr>
+        <tr><td>fill / WB</td><td>从 DDR 填进来 / 把脏扇区写回 DDR</td></tr>
+        <tr><td>row-buffer</td><td>DRAM 当前打开的那一行。同 row 上的 burst 便宜</td></tr>
+        <tr><td>PIPT</td><td>用物理地址做 index 和 tag，无虚拟别名</td></tr>
+        <tr><td>ATOP / RMW</td><td>AXI5 原子；读改写在 cache 行上一次做完</td></tr>
+        <tr><td>MSHR</td><td>Miss Status Holding Register。记下未完成的 miss，FSM 去干别的；同行 stall，满则反压。见 <a href="02_microarchitecture.html#mshr">02</a></td></tr>
+      </tbody>
+    </table>
+    <div class="ok">读完这页再进 <a href="01_architecture.html">01 总体架构</a> 看模块连线。地址函数对着 <a href="04_address_mapping.html">04</a>；原子编码对着 <a href="05_protocol_atomics.html">05</a>。这五条好不好，怎么量，见 <a href="00_perf.html">00b 性能怎么测</a>。</div>
+    <div class="pager" id="pager"></div>
+  </main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

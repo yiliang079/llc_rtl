@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 300" width="980" height="300" role="img" aria-label="AtomicLoad channels">
+  <rect width="980" height="300" fill="#fffcf6"/>
+  <style>
+    .t { font-family: Segoe UI, PingFang SC, Noto Sans SC, Microsoft YaHei, sans-serif; }
+    .m { font-family: Consolas, Sarasa Mono SC, monospace; }
+  </style>
+
+  <text x="20" y="28" font-size="15" font-weight="700" class="t">AXI5 AtomicLoad：AW+W+B+R，没有 AR</text>
+  <rect x="40" y="70" width="110" height="50" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+  <text x="95" y="100" text-anchor="middle" font-size="13" font-weight="700" class="m">AW ATOP</text>
+  <rect x="180" y="70" width="90" height="50" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+  <text x="225" y="100" text-anchor="middle" font-size="13" font-weight="700" class="m">W</text>
+  <rect x="300" y="70" width="90" height="50" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+  <text x="345" y="100" text-anchor="middle" font-size="13" font-weight="700" class="m">B</text>
+  <rect x="420" y="70" width="110" height="50" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+  <text x="475" y="100" text-anchor="middle" font-size="13" font-weight="700" class="m">R 旧值</text>
+  <text x="620" y="100" font-size="13" fill="#b5471a" font-weight="700" class="t">没有 AR 通道</text>
+  <text x="40" y="170" font-size="13" class="t">旧 SVA VP21：RLAST 必须有对应 AR → AtomicLoad 误报 underrun</text>
+  <text x="40" y="200" font-size="13" class="t">旧 sequence：xact_type=WRITE → VIP 不收 R，rresp 为空</text>
+  <text x="40" y="250" font-size="13" fill="#1f4d3a" class="t">修复：xact_type=ATOMIC + LOAD_ADD；VP21 对 AWATOP Load/Swap/Cmp 同样记 inflight</text>
+
+</svg>

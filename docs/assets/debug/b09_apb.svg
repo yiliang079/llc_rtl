@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 300" width="980" height="300" role="img" aria-label="APB sample">
+  <rect width="980" height="300" fill="#fffcf6"/>
+  <style>
+    .t { font-family: Segoe UI, PingFang SC, Noto Sans SC, Microsoft YaHei, sans-serif; }
+    .m { font-family: Consolas, Sarasa Mono SC, monospace; }
+  </style>
+
+  <text x="20" y="28" font-size="15" font-weight="700" class="t">APB 读 INFO：clocking #1step 采到上一拍 0</text>
+  <rect x="40" y="70" width="900" height="70" rx="8" fill="#efe8d8" stroke="#8a6a3a"/>
+  <text x="80" y="100" font-size="13" class="t">T0 SETUP  PSEL=1 PENABLE=0</text>
+  <text x="380" y="100" font-size="13" class="t">T1 ACCESS PENABLE=1  DUT 采样并更新 prdata</text>
+  <text x="760" y="100" font-size="13" fill="#b5471a" font-weight="700" class="t">#1step 采到旧值 0</text>
+  <path d="M80 160 L80 200 L360 200 L360 160" fill="none" stroke="#1c1915" stroke-width="1.4"/>
+  <path d="M380 160 L380 230 L720 230 L720 160" fill="none" stroke="#b5471a" stroke-width="1.6"/>
+  <text x="490" y="255" text-anchor="middle" font-size="13" fill="#1f4d3a" class="t">修复：ACCESS 后再等 negedge，NBA 之后采 prdata → INFO=07081004</text>
+  <rect x="40" y="70" width="280" height="70" fill="none" stroke="#1c1915" stroke-dasharray="4 3"/>
+
+</svg>

@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>00c 业务负载 · LLC RTL</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">LLC RTL</div>
+    <h1>Last Level Cache</h1>
+    <div class="tag">AXI5 · PIPT · Sectored</div>
+    <nav id="nav"></nav>
+  </aside>
+  <main>
+    <div class="crumb">文档 / 设计</div>
+    <h1 class="page">从 gem5 五份 lab 借鉴：对本 LLC 做业务性能测试</h1>
+    <p class="lead">Cache 数字跟访问规律绑死。gem5 那套 lab 已经用 C 业务把规律拆开了。对本 IP 要借的是<strong>负载 + 对照实验</strong>，不是把 gem5 嵌进 VCS。CPI 是 CPU 的事；LLC 看命中率、DDR 字节比、主机延迟。</p>
+    <div class="jump">
+      <a href="#idea">借什么</a>
+      <a href="#pipe">怎么接到 RTL</a>
+      <a href="#lab1">Lab1 分块</a>
+      <a href="#lab2">Lab2 替换</a>
+      <a href="#lab3">Lab3 预取</a>
+      <a href="#lab4">Lab4 包含性</a>
+      <a href="#lab5">Lab5 MSHR</a>
+      <a href="#cc">编译器</a>
+      <a href="#plan">落地顺序</a>
+    </div>
+
+    <h2 id="idea">1. 借方法论，不借模拟器</h2>
+    <p>五份 lab 在 <code>/home/ray/ic/gem5/lab{1..5}_*</code>。共同做法就四步：</p>
+    <ol>
+      <li>用一小段 <strong>C 内核</strong>固定访问规律（不是随机 UVM）。</li>
+      <li>工作集体积相对「被测那一级 cache」来选（他们相对 32KB L1 / 256KB L2；我们相对 <strong>2MB LLC</strong>）。</li>
+      <li><strong>一次只改一个变量</strong>：算法 / 替换策略 / 预取 / 包含性 / CPU+MSHR。</li>
+      <li>先 warm-up 再计时，从 stats 抽一张对照表。</li>
+    </ol>
+    <p>gem5 里有完整 CPU、L1、L2、真 DRAM 模型，报的是 L1D/L2 miss 和 CPI。本仓库是 <strong>最后一级 cache IP</strong>，前面假定已有核/互连，后面是 AXI DDR。所以：</p>
+    <table>
+      <thead><tr><th>gem5 报的</th><th>本 LLC 对应报的</th><th>不要直接抄</th></tr></thead>
+      <tbody>
+        <tr><td>L1D / L2 <code>overallMissRate</code></td><td>LLC hit_rate（CSR 或 bank 脉冲）</td><td>把他们的 L2 miss 当成本 IP 的 miss</td></tr>
+        <tr><td>CPI / IPC</td><td>主机 AXI 延迟直方图、AMAT</td><td>RTL TB 里没有流水线，没有 CPI</td></tr>
+        <tr><td>L2XBar 流量</td><td>master 口 fill/WB 字节、<code>dram_ratio</code></td><td>inclusive/exclusive 总线故事</td></tr>
+        <tr><td>numCycles</td><td>同一 sequence 的墙钟拍数（Normal vs Bypass）</td><td>绝对值（VIP 存储不是真 DRAM）</td></tr>
+      </tbody>
+    </table>
+    <div class="note">他们 Lab1 现成结果：N=64 朴素 L2 miss≈0.35、分块 L2 miss≈0.41——工作集只有 96KB，还没压过 256KB L2，分块收益主要应在 L1。搬到本 LLC 必须把 N 放大到工作集越过 2MB，否则「分块」看不出东西。</div>
+
+    <h2 id="pipe">2. C 业务怎么变成打 LLC 的 AXI</h2>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 220" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="三条接入路径">
+        <rect width="1040" height="220" fill="#fffcf6"/>
+        <rect x="16" y="28" width="200" height="64" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="116" y="66" text-anchor="middle" font-size="14" font-weight="700">同一份 C</text>
+        <path d="M216 60 H270" fill="none" stroke="#1c1915" stroke-width="1.5"/>
+        <rect x="270" y="16" width="230" height="88" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="385" y="48" text-anchor="middle" font-size="13" font-weight="700">A  模式复刻</text>
+        <text x="385" y="72" text-anchor="middle" font-size="11" fill="#5c564c">UVM 按规律发地址</text>
+        <text x="385" y="90" text-anchor="middle" font-size="11" fill="#5c564c">先做，最快</text>
+        <rect x="520" y="16" width="230" height="88" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="635" y="48" text-anchor="middle" font-size="13" font-weight="700">B  gem5 抽迹</text>
+        <text x="635" y="72" text-anchor="middle" font-size="11" fill="#5c564c">L1 miss → AXI trace</text>
+        <text x="635" y="90" text-anchor="middle" font-size="11" fill="#5c564c">含编译器真实流量</text>
+        <rect x="770" y="16" width="250" height="88" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="895" y="48" text-anchor="middle" font-size="13" font-weight="700">C  联仿真（后做）</text>
+        <text x="895" y="72" text-anchor="middle" font-size="11" fill="#5c564c">gem5 CPU + LLC RTL</text>
+        <text x="895" y="90" text-anchor="middle" font-size="11" fill="#5c564c">重，不作默认门闩</text>
+        <text x="16" y="140" font-size="13" fill="#5c564c">路径 A：把 i-j-k / tile / STREAM / 乱序下标写成 llc_vip_master_seq，地址按 256B 交错落到 4 bank。</text>
+        <text x="16" y="164" font-size="13" fill="#5c564c">路径 B：gem5 去掉 L2（或只留 L1），membus 上每笔 data miss dump {addr,size,read/write}，VIP 回放。-O0/-O3 两个二进制各抽一份。</text>
+        <text x="16" y="188" font-size="13" fill="#5c564c">路径 C：cosim。只在要看「O3+MSHR+本 IP」闭环时做。日常性能表用 A+B。</text>
+      </svg>
+      <p class="cap">LLC 前面本来就该是互连，不是 x86 核。Trace / 模式复刻比把整颗 gem5 塞进 testbench 更干净。</p>
+    </div>
+
+    <h2 id="lab1">Lab 1 · 矩阵分块 → 本 IP 最该先抄</h2>
+    <p>源码：<code>lab1_matrix_blocking/src/matmul_naive.c</code> 与 <code>matmul_blocked.c</code>。朴素 <code>i-j-k</code> 按列扫 B（步长 N 个 double），空间局部性差；8×8 分块把工作集缩进 tile。</p>
+    <p>对本 LLC：把 N 调到工作集跨过 2MB。</p>
+    <table>
+      <thead><tr><th>N</th><th>3 个 double 矩阵</th><th>相对 2MB LLC</th><th>期望</th></tr></thead>
+      <tbody>
+        <tr><td>64（他们现在）</td><td>96 KB</td><td>远小于</td><td>两边几乎全命中，分块看不出</td></tr>
+        <tr><td>256</td><td>1.5 MB</td><td>刚装得下</td><td>分块少替换、少 fill</td></tr>
+        <tr><td>512</td><td>6 MB</td><td>溢出</td><td>朴素列扫狂 miss；分块 tile 若 ≈ 几条 256B line，命中率应明显高于朴素</td></tr>
+      </tbody>
+    </table>
+    <p>UVM 不必真做浮点乘：每个 <code>A[i][k]</code> / <code>B[k][j]</code> / <code>C[i][j]</code> 发一笔 8B 或 32B AXI 读写即可，地址按行主序 <code>base + (i*N+j)*8</code>。对照：同一 N，naive vs blocked，报 LLC miss、DDR 读字节、主机平均延迟。Checksum 他们用来防编译器把循环删掉；RTL 侧用固定数据 pattern 回读即可。</p>
+
+    <h2 id="lab2">Lab 2 · 顺序 vs 随机 → 打 PLRU，不换策略</h2>
+    <p><code>seq_access.c</code> 扫 64KB 数组许多遍；<code>rand_access.c</code> 用固定种子 Fisher-Yates 打乱下标。他们在 gem5 里换 LRU/Random/FIFO。本 RTL 只有树 PLRU，<strong>不要为了抄 lab 去改替换器</strong>。</p>
+    <p>借鉴：同一工作集两套地址序。</p>
+    <ul>
+      <li>顺序、工作集 &gt; 2MB：流式，几乎无时间局部性。命中率应接近「一行用完就被替」。测 bank 交错是否真把连续 256B 打到 4 家店。</li>
+      <li>随机置换、工作集 ≈ 2MB：冲突和颠簸。看 PLRU 会不会比「总踢 way0」好（可加一条 debug 固定 victim 作对照，不要上流片网表）。</li>
+    </ul>
+    <p>规模改成 <code>N = 2MB/8</code> 或 <code>4MB/8</code> 个 double，passes 不必 2000（RTL 太慢），几十遍足够看稳态 miss。</p>
+
+    <h2 id="lab3">Lab 3 · STREAM + 预取 → Lightest fill，不是 StridePrefetcher</h2>
+    <p>他们用 STREAM（COPY/SCALE/ADD/TRIAD）开 L2 <code>StridePrefetcher</code>。本 IP <strong>没有</strong> 硬件步幅预取，只有 <code>ARUSER[0]/QoS</code> 的 <strong>Lightest Linefill</strong>（后台填，不堵 demand）。</p>
+    <p>对照实验：</p>
+    <ol>
+      <li>STREAM 式连续 32B beat（工作集 &gt; 2MB）只发 demand。</li>
+      <li>同一流，对「下一扇区」多发一笔 <code>USER[0]=1</code> 的 AR（软件/互连预取）。</li>
+    </ol>
+    <p>看 demand 延迟是否下降、lightest 是否被 <code>mem_arb</code> 排在 WB/demand 后面。不要期望 miss 率像 gem5 预取器那样掉一截——机制不同。</p>
+
+    <h2 id="lab4">Lab 4 · Inclusive/Exclusive → 不要照搬</h2>
+    <p>那是 L1 与 L2 谁备份谁。本 LLC 是最后一级、单层目录，没有 clusivity 旋钮。<code>traverse.c</code>（512KB 扫数组）仍可当「大工作集流式」用，但指标改成 sector fill 次数、256B 合并写回次数，不要报 L2XBar。</p>
+    <p>若一定要一个「空间策略」对照：同一 traverse，Normal（miss 填 128B）vs Bypass（每 beat 打 DDR）。这才是本 IP 的 inclusive/exclusive 类比——<strong>填多少、占多少</strong>。</p>
+
+    <h2 id="lab5">Lab 5 · O3 + MSHR → 多 ID 未完成，不是换 CPU</h2>
+    <p>他们把 TimingSimpleCPU 换成 O3，MSHR 4→16，IPC 从「傻等」变成重叠 miss。RTL TB 没有乱序核。本 IP 的对应旋钮是：<strong>前端同时有多少不同 AXI ID 的 miss 压在 bank MSHR 上</strong>（默认 SMOKE 2，产品 8）。</p>
+    <p>对照：同一 STREAM/matmul 地址流，</p>
+    <ul>
+      <li>一次只发 1 个 outstanding（等 B/R 再发下一笔）；</li>
+      <li>8 个 ID 流水发，不互相等。</li>
+    </ul>
+    <p>看墙钟和 master 口是否重叠多笔 128B fill。MSHR 满时延迟应出现长尾。这是 Lab5 在本 IP 上唯一诚实的映射。</p>
+
+    <h2 id="cc">编译器优化当成第一自变量</h2>
+    <p>同一 <code>matmul_naive.c</code>：</p>
+    <table>
+      <thead><tr><th>编译</th><th>访存往往变成</th><th>打到 LLC 的 AXI</th></tr></thead>
+      <tbody>
+        <tr><td><code>-O0</code></td><td>标量 8B，地址按源码顺序</td><td>大量 size=3 的单 beat，列扫 B 跨 256B</td></tr>
+        <tr><td><code>-O2/-O3</code></td><td>循环交换、展开、向量化</td><td>可能变成 32B beat、行优先，跨扇区减少</td></tr>
+        <tr><td><code>-O3 -floop-block</code></td><td>编译器自己分块</td><td>接近 blocked.c，不必手写 tile</td></tr>
+      </tbody>
+    </table>
+    <p>路径 B 最适合看编译器：两个 ELF 在 gem5（或 qemu+插件）上各 dump 一份 L1-miss trace，同一 VIP 回放。路径 A 写死 i-j-k，<strong>看不到</strong> <code>-O3</code> 把列扫改成行扫。要讲「业务+编译器」，必须走抽迹，不要只手写 sequence。</p>
+    <div class="ok">建议默认三列：<code>naive -O0</code> · <code>naive -O3</code> · <code>blocked -O3</code>。同一 N=512。这正好覆盖「程序员改算法」和「编译器改访问」两条故事。</div>
+
+    <h2 id="plan">落地顺序（对照他们的动手建议）</h2>
+    <table>
+      <thead><tr><th>步</th><th>做什么</th><th>对应 lab</th><th>本仓库缺什么</th></tr></thead>
+      <tbody>
+        <tr><td>0</td><td>VIP <code>perf_status</code> start/stop + JSON（见 <a href="00_perf.html#dash">00b §7</a>）。CSR 脉冲仍未接</td><td>—</td><td>延迟/吞吐已出；命中率靠 ddr_rd 代理</td></tr>
+        <tr><td>1</td><td>UVM：naive vs blocked 地址流；Normal vs Bypass</td><td>Lab1</td><td>N=4 已跑，几乎无差；下一步 N 使 WS&gt;2MB</td></tr>
+        <tr><td>2</td><td>顺序大数组 vs 固定种子随机置换</td><td>Lab2</td><td>冷扫已有；随机序未做</td></tr>
+        <tr><td>3</td><td>STREAM 四核 + 可选 lightest 下一扇区</td><td>Lab3</td><td>USER[0] 激励</td></tr>
+        <tr><td>4</td><td>1 outstanding vs 8 ID 流水</td><td>Lab5</td><td>8 ID 墙钟 1.91×，单笔长尾到 212 ns</td></tr>
+        <tr><td>5</td><td>gem5 抽 <code>-O0/-O3</code> L1-miss trace，VIP 回放</td><td>Lab1+编译器</td><td>trace 格式 + replay</td></tr>
+      </tbody>
+    </table>
+    <p>Lab4 不进默认套件。C 源码可以直接引用 gem5 目录，不要复制一份再改到对不齐。</p>
+    <p>报表一行一个实验，列：负载、编译、CTRL、hit_rate、dram_ratio、P50/P99 延迟、相对 Bypass 的加速比。和他们 <code>run.sh</code> 抽 <code>stats.txt</code> 是同一习惯。</p>
+    <div class="pager" id="pager"></div>
+  </main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

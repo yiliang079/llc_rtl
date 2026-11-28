@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>12 综合前检查 · LLC RTL</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">LLC RTL</div>
+    <h1>Last Level Cache</h1>
+    <div class="tag">AXI5 · PIPT · Sectored</div>
+    <nav id="nav"></nav>
+  </aside>
+  <main>
+    <div class="crumb">文档 / 综合</div>
+    <h1 class="page">12 综合前检查（vlogan + SpyGlass）</h1>
+    <p class="lead">工艺库 <code>.db</code> 暂时不在本机，Design Compiler 先不做签核。下面看板把 2026-09-20 的 SpyGlass / vlogan 数字画出来；再往下是怎么跑、报告怎么读。</p>
+    <div class="jump">
+      <a href="#dash">本次看板</a>
+      <a href="#place">流程位置</a>
+      <a href="#run">怎么跑</a>
+      <a href="#tree">目录</a>
+      <a href="#steps">两步</a>
+      <a href="#sgdc">SGDC</a>
+      <a href="#out">输出文件</a>
+      <a href="#read">怎么读</a>
+      <a href="#dict">规则词典</a>
+      <a href="#gate">进 DC 标准</a>
+      <a href="#latch">两处 latch</a>
+      <a href="#warn">Warning 分类</a>
+      <a href="#next">下一步</a>
+    </div>
+
+    <h2 id="dash">本次看板 · 2026-09-20</h2>
+    <p class="meta" style="color:var(--muted);font-size:13px;margin:0 0 8px">SpyGlass / VCS V-2023.12-SP1 · 顶层 <code>llc_top</code> · 4×512KB · SRAM 黑盒 · 原始 <code>lint/reports/*.rpt</code></p>
+    <div class="verdict">
+      <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="12" fill="#1f4d3a"/><path d="M8 14.5l4 4 8-9" fill="none" stroke="#e4efe6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div>
+        <strong>结构检查通过，缺的是工艺库不是 RTL 语法</strong>
+        <span>Fatal 0 · 组合环 0 · 时钟复位已接到寄存器。进 DC 前只需确认 2 处疑似 latch。171 条 Warning 多数是风格，不必清零。</span>
+      </div>
+    </div>
+    <div class="kpi-grid">
+      <div class="kpi pass">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><rect x="4" y="5" width="20" height="18" rx="3" fill="none" stroke="#1f4d3a" stroke-width="2"/><path d="M8 14h12M8 18h8" stroke="#1f4d3a" stroke-width="2" stroke-linecap="round"/><path d="M9 10l2 2 4-4" fill="none" stroke="#1f4d3a" stroke-width="2" stroke-linecap="round"/></svg>
+        <div class="kpi-body"><div class="num">16 / 16</div><div class="lab">vlogan 文件全部 Parsing，0 Error</div></div>
+      </div>
+      <div class="kpi pass">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="9" fill="none" stroke="#1f4d3a" stroke-width="2"/><path d="M14 8v6l4 2" stroke="#1f4d3a" stroke-width="2" stroke-linecap="round"/><circle cx="14" cy="14" r="2" fill="#1f4d3a"/></svg>
+        <div class="kpi-body"><div class="num">clk · rst_n</div><div class="lab">SGDC 生效，已 propagate 到寄存器</div></div>
+      </div>
+      <div class="kpi warn">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M14 4l12 20H2L14 4z" fill="none" stroke="#6a5200" stroke-width="2" stroke-linejoin="round"/><path d="M14 12v6" stroke="#6a5200" stroke-width="2" stroke-linecap="round"/><circle cx="14" cy="21" r="1.2" fill="#6a5200"/></svg>
+        <div class="kpi-body"><div class="num">2 处 latch</div><div class="lab">SYNTH_12608，交叉扇区 / FP32 移位，待网表确认</div></div>
+      </div>
+      <div class="kpi mute">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><rect x="5" y="8" width="18" height="14" rx="2" fill="none" stroke="#5c564c" stroke-width="2"/><path d="M9 8V6h10v2" stroke="#5c564c" stroke-width="2"/><path d="M10 13h8M10 17h5" stroke="#8a8173" stroke-width="1.6"/></svg>
+        <div class="kpi-body"><div class="num">359 k FF</div><div class="lab">含 tag 展开；数据 SRAM 已 stop，不是面积签核</div></div>
+      </div>
+    </div>
+
+    <div class="goal-row">
+      <div class="goal">
+        <div class="gh">
+          <svg class="ico ico-sm" viewBox="0 0 28 28"><path d="M6 20V8h16v12H6z" fill="none" stroke="#1f4d3a" stroke-width="2"/><path d="M9 12h10M9 16h6" stroke="#1f4d3a" stroke-width="2" stroke-linecap="round"/></svg>
+          <div><b>编码 lint</b><br><code>lint/lint_rtl</code></div>
+        </div>
+        <div class="pips">
+          <span class="pip ok">Fatal 0</span>
+          <span class="pip ok">Error 0</span>
+          <span class="pip warn">Warning 171</span>
+          <span class="pip">Info 6</span>
+        </div>
+      </div>
+      <div class="goal">
+        <div class="gh">
+          <svg class="ico ico-sm" viewBox="0 0 28 28"><circle cx="8" cy="14" r="4" fill="none" stroke="#4a5a8a" stroke-width="2"/><circle cx="20" cy="8" r="3" fill="none" stroke="#4a5a8a" stroke-width="2"/><circle cx="20" cy="20" r="3" fill="none" stroke="#4a5a8a" stroke-width="2"/><path d="M12 14h5M17 11l3-2M17 17l3 2" stroke="#4a5a8a" stroke-width="1.6"/></svg>
+          <div><b>结构 / FSM</b><br><code>adv_lint_struct</code></div>
+        </div>
+        <div class="pips">
+          <span class="pip ok">组合环 0</span>
+          <span class="pip warn">疑似 latch 2</span>
+          <span class="pip ok">FSM 3</span>
+          <span class="pip">模块 17</span>
+        </div>
+      </div>
+      <div class="goal">
+        <div class="gh">
+          <svg class="ico ico-sm" viewBox="0 0 28 28"><path d="M6 16c4-8 12-8 16 0" fill="none" stroke="#8a6a3a" stroke-width="2"/><circle cx="14" cy="18" r="3" fill="none" stroke="#8a6a3a" stroke-width="2"/><path d="M4 8h4M20 8h4" stroke="#8a6a3a" stroke-width="2" stroke-linecap="round"/></svg>
+          <div><b>时钟复位</b><br><code>clock_reset_integrity</code></div>
+        </div>
+        <div class="pips">
+          <span class="pip ok">单时钟 clk</span>
+          <span class="pip ok">异步 rst_n</span>
+          <span class="pip err">CDC license 1</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="chart2">
+      <div class="panel">
+        <h3>lint_rtl 171 条 Warning 构成</h3>
+        <svg viewBox="0 0 200 200" width="100%" height="200" role="img" aria-label="Warning 规则环形图">
+          <circle cx="100" cy="100" r="54" fill="none" stroke="#efe6d4" stroke-width="22"/>
+          <!-- circ ≈ 339.3；从 12 点开始 -->
+          <circle cx="100" cy="100" r="54" fill="none" stroke="#b5471a" stroke-width="22"
+            stroke-dasharray="166.7 339.3" stroke-dashoffset="0" transform="rotate(-90 100 100)"/>
+          <circle cx="100" cy="100" r="54" fill="none" stroke="#4a5a8a" stroke-width="22"
+            stroke-dasharray="85.3 339.3" stroke-dashoffset="-166.7" transform="rotate(-90 100 100)"/>
+          <circle cx="100" cy="100" r="54" fill="none" stroke="#1f4d3a" stroke-width="22"
+            stroke-dasharray="55.6 339.3" stroke-dashoffset="-252" transform="rotate(-90 100 100)"/>
+          <circle cx="100" cy="100" r="54" fill="none" stroke="#8a6a3a" stroke-width="22"
+            stroke-dasharray="17.9 339.3" stroke-dashoffset="-307.6" transform="rotate(-90 100 100)"/>
+          <circle cx="100" cy="100" r="54" fill="none" stroke="#cbb892" stroke-width="22"
+            stroke-dasharray="13.9 339.3" stroke-dashoffset="-325.5" transform="rotate(-90 100 100)"/>
+          <text x="100" y="96" text-anchor="middle" font-size="22" font-weight="700" fill="#1c1915" font-family="Segoe UI, sans-serif">171</text>
+          <text x="100" y="114" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">Warning</text>
+        </svg>
+        <div class="legend">
+          <div><i style="background:#b5471a"></i>W415a 同一 always 多次赋值 <b>84</b>（49%）</div>
+          <div><i style="background:#4a5a8a"></i>W528 写了没读 <b>43</b>（25%）</div>
+          <div><i style="background:#1f4d3a"></i>STARC05-2.2.3.3 时序双重赋值 <b>28</b>（16%）</div>
+          <div><i style="background:#8a6a3a"></i>W240 输入未读 <b>9</b>（5%）</div>
+          <div><i style="background:#cbb892"></i>其余 STARC / 括号 / define <b>7</b>（4%）</div>
+        </div>
+      </div>
+      <div class="panel">
+        <h3>Warning 落在哪些文件（按条数）</h3>
+        <div class="bars">
+          <div class="bar-row"><span class="nm">llc_cross_split</span><div class="bar-track"><div class="bar-fill a" style="width:100%"></div></div><span class="bar-n">63</span></div>
+          <div class="bar-row"><span class="nm">llc_axi_slave</span><div class="bar-track"><div class="bar-fill a" style="width:78%"></div></div><span class="bar-n">49</span></div>
+          <div class="bar-row"><span class="nm">llc_bank</span><div class="bar-track"><div class="bar-fill b" style="width:44%"></div></div><span class="bar-n">28</span></div>
+          <div class="bar-row"><span class="nm">llc_axi_master</span><div class="bar-track"><div class="bar-fill c" style="width:11%"></div></div><span class="bar-n">7</span></div>
+          <div class="bar-row"><span class="nm">llc_fp32_alu</span><div class="bar-track"><div class="bar-fill d" style="width:8%"></div></div><span class="bar-n">5</span></div>
+          <div class="bar-row"><span class="nm">llc_id_reorder</span><div class="bar-track"><div class="bar-fill d" style="width:8%"></div></div><span class="bar-n">5</span></div>
+          <div class="bar-row"><span class="nm">llc_csr</span><div class="bar-track"><div class="bar-fill e" style="width:6%"></div></div><span class="bar-n">4</span></div>
+          <div class="bar-row"><span class="nm">其余 6 个文件</span><div class="bar-track"><div class="bar-fill e" style="width:14%"></div></div><span class="bar-n">9</span></div>
+        </div>
+        <p class="cap" style="font-size:12px;color:var(--muted);margin:10px 0 0">交叉扇区和 AXI slave 把结构体整份打进 always，一条字段报一次，所以条数高，不是这两个模块特别“脏”。</p>
+      </div>
+    </div>
+
+    <h3>抽出的 3 个 FSM</h3>
+    <div class="fsm-cards">
+      <div class="fsm">
+        <svg class="ico" viewBox="0 0 28 28"><circle cx="8" cy="20" r="4" fill="#e7f0ea" stroke="#1f4d3a"/><circle cx="20" cy="8" r="4" fill="#e7f0ea" stroke="#1f4d3a"/><circle cx="20" cy="20" r="4" fill="#e7f0ea" stroke="#1f4d3a"/><path d="M12 20h4M18 12v4" stroke="#1f4d3a" stroke-width="1.5"/></svg>
+        <div class="fn">llc_bank.state</div>
+        <div class="fs">15 态 · 27 转</div>
+        <div class="ft"><code>llc_bank.sv:444</code> · 最大控制机</div>
+      </div>
+      <div class="fsm">
+        <svg class="ico" viewBox="0 0 28 28"><circle cx="8" cy="14" r="4" fill="#e8ebf4" stroke="#4a5a8a"/><circle cx="20" cy="14" r="4" fill="#e8ebf4" stroke="#4a5a8a"/><path d="M12 14h4" stroke="#4a5a8a" stroke-width="1.5"/></svg>
+        <div class="fn">u_mst.st</div>
+        <div class="fs">7 态 · 9 转</div>
+        <div class="ft"><code>llc_axi_master.sv:137</code> · DDR 主接口</div>
+      </div>
+      <div class="fsm">
+        <svg class="ico" viewBox="0 0 28 28"><circle cx="14" cy="8" r="4" fill="#f8e6dc" stroke="#b5471a"/><circle cx="8" cy="20" r="4" fill="#f8e6dc" stroke="#b5471a"/><circle cx="20" cy="20" r="4" fill="#f8e6dc" stroke="#b5471a"/><path d="M12 11l-2 5M16 11l2 5" stroke="#b5471a" stroke-width="1.5"/></svg>
+        <div class="fn">u_split.st</div>
+        <div class="fs">6 态 · 7 转</div>
+        <div class="ft"><code>llc_cross_split.sv:119</code> · 复杂度最高 1120</div>
+      </div>
+    </div>
+    <div class="panel clock-box" style="margin-top:12px">
+      <svg class="ico" viewBox="0 0 28 28"><circle cx="14" cy="14" r="10" fill="none" stroke="#8a6a3a" stroke-width="2"/><path d="M14 8v6l5 3" stroke="#8a6a3a" stroke-width="2" stroke-linecap="round"/></svg>
+      <div class="stat"><b>1 个时钟域</b>llc_top.clk 全上升沿，无门控报告</div>
+      <div class="stat"><b>97%</b>时序输出带异步复位初值</div>
+      <div class="stat"><b>1 个黑盒</b>仅 llc_sram_1rw（stop）</div>
+    </div>
+
+    <h3>按优先级看什么</h3>
+    <div class="action-list">
+      <div class="action">
+        <svg class="ico" viewBox="0 0 28 28"><path d="M14 4l12 20H2L14 4z" fill="#fff4c8" stroke="#6a5200" stroke-width="1.6"/><path d="M14 12v6M14 21.2v.2" stroke="#6a5200" stroke-width="2" stroke-linecap="round"/></svg>
+        <div>
+          <b>2 处 SYNTH_12608 疑似 latch</b>
+          <div style="font-size:13px;color:var(--muted)"><code>llc_cross_split.sv:47</code> 变量位选译码；<code>llc_fp32_alu.sv:102</code> sticky 移位读改写。代码上是组合，DC 网表搜 <code>TLAT*</code>。<a href="#latch">展开代码</a></div>
+        </div>
+        <span class="tagx must">要确认</span>
+      </div>
+      <div class="action">
+        <svg class="ico" viewBox="0 0 28 28"><rect x="5" y="6" width="18" height="16" rx="2" fill="#e8ebf4" stroke="#4a5a8a"/><path d="M9 12h10M9 16h6" stroke="#4a5a8a" stroke-width="1.6"/></svg>
+        <div>
+          <b>W240 未读输入 · 9 条</b>
+          <div style="font-size:13px;color:var(--muted)"><code>m_bid</code> / <code>m_rid</code>；bank 的 <code>mem_rsp_i</code> 字段。握手用旁边的 valid，字段可能是预留。</div>
+        </div>
+        <span class="tagx note">记一笔</span>
+      </div>
+      <div class="action">
+        <svg class="ico" viewBox="0 0 28 28"><path d="M8 20V10l6-4 6 4v10H8z" fill="#efe8d8" stroke="#8a6a3a"/><path d="M12 20v-6h4v6" stroke="#8a6a3a" stroke-width="1.5"/></svg>
+        <div>
+          <b>STARC05-1.3.1.3 复位兼使能 · 1 条</b>
+          <div style="font-size:13px;color:var(--muted)">FIFO <code>mem[]</code> 不复位，同一根 <code>rst_n</code> 给别的 FF 做异步清零。FWFT 常见写法。</div>
+        </div>
+        <span class="tagx note">记一笔</span>
+      </div>
+      <div class="action">
+        <svg class="ico" viewBox="0 0 28 28"><circle cx="10" cy="14" r="5" fill="none" stroke="#5c564c" stroke-width="2"/><path d="M14.5 14h8l-3-3M22.5 14l-3 3" stroke="#5c564c" stroke-width="2" stroke-linecap="round"/></svg>
+        <div>
+          <b>Ac_license01 · Advanced_CDC 许可证</b>
+          <div style="font-size:13px;color:var(--muted)">单时钟 IP 不需要 <code>Ar_converge01</code>。这不是 RTL 错。</div>
+        </div>
+        <span class="tagx env">环境</span>
+      </div>
+      <div class="action">
+        <svg class="ico" viewBox="0 0 28 28"><path d="M6 8h16v12H6z" fill="#ececec" stroke="#888"/><path d="M10 12h8M10 16h5" stroke="#888" stroke-width="1.5"/></svg>
+        <div>
+          <b>W415a 84 + STARC 双重赋值 28 + W528 43</b>
+          <div style="font-size:13px;color:var(--muted)">结构体先整份赋值再改字段、<code>for</code> 找 first-match。合法 SV，不是多驱动。清零收益低。</div>
+        </div>
+        <span class="tagx skip">可忽略</span>
+      </div>
+    </div>
+    <div class="ok">不要用这份报告里的 359k FF 去报面积。真库 SMOKE 数字在 <a href="09_synthesis.html#dash">09 看板</a>（TT WNS 0.00，65 561 µm²）。</div>
+
+    <h2 id="place">1. 在芯片流程里的位置</h2>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 160" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="从仿真到 STA，综合前检查在 DC 之前">
+        <rect width="1040" height="160" fill="#fffcf6"/>
+        <rect x="12" y="28" width="150" height="80" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="87" y="60" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">1 RTL 仿真</text>
+        <text x="87" y="82" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">VCS / Verilator</text>
+        <rect x="180" y="28" width="170" height="80" rx="8" fill="#f8e6dc" stroke="#b5471a" stroke-width="1.7"/>
+        <text x="265" y="60" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">2 综合前检查</text>
+        <text x="265" y="82" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">本页 · vlogan + SG</text>
+        <rect x="368" y="28" width="150" height="80" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="443" y="60" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">3 DC 综合</text>
+        <text x="443" y="82" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">7T SVT SMOKE</text>
+        <rect x="536" y="28" width="150" height="80" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="611" y="60" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">4 Formal / DFT</text>
+        <text x="611" y="82" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">可选</text>
+        <rect x="704" y="28" width="150" height="80" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="779" y="60" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">5 布局布线</text>
+        <text x="779" y="82" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">CTS · hold</text>
+        <rect x="872" y="28" width="150" height="80" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="947" y="60" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">6 STA</text>
+        <text x="947" y="82" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">真实 RC</text>
+        <text x="12" y="138" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">SpyGlass 不是时序签核，也不是功能仿真。面积 / WNS / 500 MHz 仍然要等工艺库进 DC。</text>
+      </svg>
+    </div>
+    <p>它回答三件事：RTL 能不能被综合器读懂；有没有组合环或意外锁存器；顶层 <code>clk</code> / <code>rst_n</code> 有没有接到寄存器上。</p>
+
+    <h2 id="run">2. 怎么跑</h2>
+    <p>仓库根目录：</p>
+    <pre><code>source setup.sh
+bash lint/scripts/run_lint.sh
+# 或
+make spyglass</code></pre>
+    <p><code>make spyglass</code> 在工具不在 PATH 时会自己 <code>source setup.sh</code>。完整 4 bank 几何、数据 SRAM 黑盒、tag 按触发器展开，大约 1–2 分钟。</p>
+    <div class="note">本机若有 Verilator，<code>make lint</code> 会再跑 <code>--lint-only</code>。WSL 镜像通常没有 Verilator，以 SpyGlass 为准。</div>
+
+    <h2 id="tree">3. 目录</h2>
+    <pre><code>lint/
+  scripts/run_lint.sh          入口：先 vlogan，再 sg_shell
+  spyglass/
+    filelist.f                 与 DC 相同：SRAM 空壳 + 可综合 RTL
+    llc.sgdc                   顶层时钟 clk、低有效复位 rst_n
+    run_sg.tcl                 GuideWare goal、mthresh、stop SRAM
+  reports/                     每次覆盖写出（*.rpt gitignore）
+    *.moresimple.rpt           每条 violation 的文件/行号
+    *.summary.rpt              按规则汇总
+    rule_tally.txt             脚本扫 moresimple 的计数
+  logs/                        vlogan.log / spyglass.log
+  work/                        工具工作区，可随时删</code></pre>
+    <p><code>rtl/llc_sram_1rw.sv</code> 里有 <code>mem[]</code>，完整 2MB 会把 SpyGlass 内部综合撑爆。filelist 用 <code>syn/rtl_bb/llc_sram_1rw.sv</code>（空模块），Tcl 再 <code>set_option stop {llc_sram_1rw}</code>，和 DC 黑盒策略一致。</p>
+    <div class="ok">几何是产品默认（<code>llc_pkg</code> 未定义 <code>LLC_SYN_SMOKE</code>）：4×512KB、16-way。不要和 DC 默认 <code>SMOKE=1</code> 搞混——DC 为了几分钟跑完才缩规模。</div>
+
+    <h2 id="steps">4. 两步分别查什么</h2>
+    <table>
+      <thead><tr><th>步</th><th>工具</th><th>通过标准</th><th>失败时看</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>VCS <code>vlogan -sverilog</code></td><td>log 末尾没有 Error，所有 <code>.sv</code> 都 Parsing</td><td><code>lint/logs/vlogan.log</code></td></tr>
+        <tr><td>2</td><td>SpyGlass <code>sg_shell</code></td><td>三个 goal 都 <code>run_goal</code> 成功；Fatal = 0；SGDC Checks 无错</td><td><code>lint/logs/spyglass.log</code> 里带 <code>**</code> 的行</td></tr>
+      </tbody>
+    </table>
+    <p>vlogan 只做语法 / elaborable，不跑仿真，也不查组合环。SpyGlass 才会把 RTL 综合成内部网表再查结构。</p>
+
+    <h3 id="goals">4.1 三个 goal</h3>
+    <p>GuideWare：<code>$SPYGLASS_HOME/GuideWare/latest/block/initial_rtl</code></p>
+    <table>
+      <thead><tr><th>Goal</th><th>查什么</th><th>本 IP 为什么要跑</th></tr></thead>
+      <tbody>
+        <tr><td><code>lint/lint_rtl</code></td><td>编码、端口未用、多驱动、STARC 风格</td><td>综合前最基本的一张清单</td></tr>
+        <tr><td><code>adv_lint/adv_lint_struct</code></td><td>组合环、锁存器、FSM 提取</td><td>cache 控制容易写出环或推断 latch</td></tr>
+        <tr><td><code>cdc/clock_reset_integrity</code></td><td>时钟树、复位树是否接到寄存器</td><td>虽是单时钟，也能确认 <code>clk</code> / <code>rst_n</code> 约束生效</td></tr>
+      </tbody>
+    </table>
+    <p>没有跑全量多时钟 CDC。本 IP 只有一个时钟。<code>Ac_license01</code> 只说明 Advanced_CDC 许可证没有，<strong>不是 RTL 错</strong>。</p>
+
+    <h3 id="opts">4.2 必须设对的两个选项</h3>
+    <p>SpyGlass 默认 <code>mthresh=4096</code>：超过 4096 bit 的数组直接当黑盒。<code>llc_tag_array.meta</code>（约 73 kbit）、<code>llc_id_reorder.buf_q</code>、<code>llc_top.b_cmd</code> 都会超。黑盒后 <code>llc_top</code> 端口在库里消失，SGDC 会报：</p>
+    <pre><code>SGDC_clock01  Fatal  'clk' not found on/within module 'llc_top'</code></pre>
+    <p>脚本已 <code>set_option mthresh 1048576</code>。以后若再出现 <code>SYNTH_5273</code>，把这个数字再加大，不要回头把 top 当黑盒。</p>
+    <p>SRAM 必须 <code>stop</code>：数据阵列深度 × 256b × way × bank 远超 mthresh，而且本来就该是宏。</p>
+
+    <h2 id="sgdc">5. SGDC（时钟 / 复位）</h2>
+    <p><code>lint/spyglass/llc.sgdc</code>：</p>
+    <pre><code>current_design llc_top
+clock -name clk -period 2
+reset -name rst_n -value 0</code></pre>
+    <ul>
+      <li>只能用 <code>-name</code> / <code>-period</code> / <code>-value</code>。不要写成 <code>clock clk -name clk ...</code>（会 SGDCSTX_003）。</li>
+      <li><code>-period</code> 后面只能有一个数；不要再跟端口名。</li>
+      <li>单位 ns。<code>2</code> 和 DC <code>CLK_PERIOD_NS 2.0</code> 对齐，这里只给时钟完整性用，<strong>不代表 500 MHz 能收</strong>。</li>
+      <li><code>rst_n</code> 低有效，所以 <code>-value 0</code>（网为 0 时处于复位）。</li>
+    </ul>
+
+    <h2 id="out">6. 输出文件</h2>
+    <p>每次跑完先看拷到 <code>lint/reports/</code> 的这几份（不依赖 <code>work/</code>）：</p>
+    <table>
+      <thead><tr><th>文件</th><th>用途</th></tr></thead>
+      <tbody>
+        <tr><td><code>lint_lint_rtl.moresimple.rpt</code></td><td>每条 lint 的文件、行号、层次</td></tr>
+        <tr><td><code>adv_lint_adv_lint_struct.moresimple.rpt</code></td><td>锁存器、FSM、复杂度</td></tr>
+        <tr><td><code>cdc_clock_reset_integrity.moresimple.rpt</code></td><td>时钟 / 复位是否 propagate</td></tr>
+        <tr><td><code>*.summary.rpt</code></td><td>按规则名计数（先看这个再下钻）</td></tr>
+        <tr><td><code>rule_tally.txt</code></td><td>脚本对 moresimple 的粗统计</td></tr>
+      </tbody>
+    </table>
+    <p>结论写在本页后半「本次结果」。工具原始报告还在：</p>
+    <pre><code>lint/work/llc_lint/consolidated_reports/
+lint/work/llc_lint/html_reports/goals_summary.html
+lint/work/llc_lint/llc_top/&lt;goal&gt;/spyglass_reports/</code></pre>
+    <p><code>work/</code> 和 <code>logs/</code> gitignore，删了再跑即可。</p>
+
+    <h2 id="read">7. 怎么读报告</h2>
+    <h3>7.1 先看 Results Summary，再看带 <code>**</code> 的行</h3>
+    <p><code>spyglass.log</code> 每个 goal 结束都有一块：</p>
+    <pre><code>   Goal Run           :      lint/lint_rtl
+** Design Read        :      ...
+** SGDC Checks        :      ...
+   Policy lint        :      ...</code></pre>
+    <p>SpyGlass 自己说：先把带 <code>**</code> 且为 Fatal/Error 的清掉，后面的 warning 才可信。建议顺序：</p>
+    <ol>
+      <li><strong>Fatal</strong> — 约束找不到端口、语法崩了。必须修，否则后面都是噪声。</li>
+      <li><strong>Error / SynthesisError</strong> — 综合失败、许可证、真规则违例。</li>
+      <li><strong>SynthesisWarning（尤其 SYNTH_12608）</strong> — 推断 latch，要打开 RTL 看是不是真 latch。</li>
+      <li><strong>Warning</strong> — 分类，不要按条数恐慌。</li>
+      <li><strong>Info</strong> — FSM 提取、黑盒清单、时钟传播。用来确认工具看见了什么。</li>
+    </ol>
+
+    <h3>7.2 moresimple 一行怎么拆</h3>
+    <pre><code>[E1]  STARC05-1.3.1.3  AsyncResetOtherUse  Warning  rtl/llc_data_array.sv  32  10  ...</code></pre>
+    <table>
+      <thead><tr><th>列</th><th>含义</th></tr></thead>
+      <tbody>
+        <tr><td><code>[E1]</code></td><td>本报告内 ID</td></tr>
+        <tr><td>规则名</td><td>查手册 / 下面词典</td></tr>
+        <tr><td>Alias</td><td>短名</td></tr>
+        <tr><td>Severity</td><td>Fatal / Error / Warning / Info</td></tr>
+        <tr><td>File:Line</td><td>先打开这一行 RTL</td></tr>
+        <tr><td>Message</td><td>层次路径里的 <code>\g_bank[0].u_bank</code> 是 generate 实例</td></tr>
+      </tbody>
+    </table>
+    <p>同一规则出现几十次，通常是结构体字段被拆开报，或 <code>for</code> 循环里每个迭代报一次。看<strong>规则种类</strong>比看<strong>条数</strong>有用。</p>
+
+    <h2 id="dict">8. 常见规则词典</h2>
+    <table>
+      <thead><tr><th>规则</th><th>严重度</th><th>典型含义</th><th>怎么处理</th></tr></thead>
+      <tbody>
+        <tr><td><code>SGDC_clock01</code> / <code>SGDC_reset01</code></td><td>Fatal</td><td>SGDC 里的名字在 top 上找不到</td><td>先修 mthresh / stop / 端口名</td></tr>
+        <tr><td><code>SYNTH_5273</code></td><td>Error</td><td>数组超过 mthresh，模块被黑盒</td><td>加大 <code>mthresh</code>，或把真存储器 <code>stop</code></td></tr>
+        <tr><td><code>SYNTH_12608</code></td><td>Warning</td><td><code>always_comb</code> 被综合成 latch</td><td>打开该 always：分支是否都赋值；变量索引是否先清零</td></tr>
+        <tr><td><code>W415a</code></td><td>Warning</td><td>同一 always 里对同一信号多次赋值</td><td><code>for</code> 找 first-one、结构体先整体再改字段，多数是风格</td></tr>
+        <tr><td><code>STARC05-2.2.3.3</code></td><td>Warning</td><td>时序 always 里对同一 FF 赋两次</td><td>常和 W415a 同源</td></tr>
+        <tr><td><code>STARC05-2.11.3.1</code></td><td>Warning</td><td>FSM 组合下一状态和寄存器写在同一个 always_ff</td><td>单 always FSM，可接受</td></tr>
+        <tr><td><code>STARC05-1.3.1.3</code></td><td>Warning</td><td>异步复位网还出现在非复位逻辑里</td><td>共享 <code>rst_n</code> 的 FIFO 不复位 mem[] 时常见</td></tr>
+        <tr><td><code>W240</code></td><td>Warning</td><td>input 声明了没读</td><td>黑盒 SRAM 端口必然；其余看是不是真没接</td></tr>
+        <tr><td><code>W528</code></td><td>Warning</td><td>变量写了没读</td><td>结构体只用部分字段时会刷屏</td></tr>
+        <tr><td><code>WRN_62</code></td><td>Warning</td><td>规约或跟在按位或后面建议加括号</td><td>可读性</td></tr>
+        <tr><td><code>CMD_define02</code></td><td>Warning</td><td><code>+define+SYNTHESIS</code> 源码里没用到</td><td>可忽略</td></tr>
+        <tr><td><code>Ac_license01</code></td><td>Error</td><td>某条 CDC 规则没 license</td><td>不是 RTL 问题</td></tr>
+        <tr><td><code>Av_fsminf01</code></td><td>Info</td><td>提取到的 FSM 状态数</td><td>核对 bank / master / split</td></tr>
+        <tr><td><code>Propagate_Clocks</code> / <code>Propagate_Resets</code></td><td>Info</td><td>约束的 clk/rst 传到了寄存器</td><td>应看到 <code>llc_top.clk</code> / <code>llc_top.rst_n</code></td></tr>
+        <tr><td><code>InfoAnalyzeBBox</code></td><td>Info</td><td>谁被当成黑盒</td><td>现在应该只有 <code>llc_sram_1rw</code></td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="gate">9. 什么叫可以进 DC</h2>
+    <ul>
+      <li>vlogan 无 Error</li>
+      <li>SpyGlass Fatal = 0，SGDC Checks 无错</li>
+      <li>没有组合环（若有会在 CombLoop / openmore 报告里）</li>
+      <li>推断 latch（<code>SYNTH_12608</code>）要么改掉，要么书面说明为什么是假阳性</li>
+      <li>数据 SRAM 仍是黑盒（除非已经换成 memory compiler 模型）</li>
+    </ul>
+    <div class="note">不要求 Warning 清零。STARC 风格、结构体字段 W528、<code>for</code> 循环 W415a 清零成本高、收益低。</div>
+
+    <h2 id="env">10. 环境</h2>
+    <ul>
+      <li>工具：SpyGlass / VCS <code>V-2023.12-SP1</code>，license 见 <code>setup.sh</code>。</li>
+      <li>WSL 内核若是 6.x：厂商脚本只认 <code>Linux-2</code>…<code>Linux-5</code>。需要在安装目录的 <code>standard-environment.sh</code> 和 bundled <code>perl</code> 里把 <code>Linux-6*</code> 加进发行版匹配，否则 <code>sg_shell</code> 起不来。这是本机安装问题，不是 LLC RTL 问题。</li>
+      <li>DC 要用的 TSMC 28HPCP <code>tcbn28hpcplusbwp7t40p140*.db</code> 拷到 <code>/home/ray/ic/cell_lib/</code> 之后，再按 <a href="09_synthesis.html">09 DC 综合</a> 跑。Verilog 仿真模型不够。</li>
+    </ul>
+
+    <h2 id="vsdc">11. 和 DC 脚本的对应</h2>
+    <table>
+      <thead><tr><th>项</th><th>lint</th><th>DC（<code>syn/</code>）</th></tr></thead>
+      <tbody>
+        <tr><td>顶层</td><td><code>llc_top</code></td><td>同</td></tr>
+        <tr><td>SRAM</td><td><code>syn/rtl_bb/llc_sram_1rw.sv</code> + stop</td><td>同（<code>BLACKBOX_SRAM=1</code>）</td></tr>
+        <tr><td>几何</td><td>产品 4 bank（无 SMOKE）</td><td>默认 <code>SMOKE=1</code></td></tr>
+        <tr><td>时钟</td><td>SGDC 2 ns</td><td>SDC 2 ns</td></tr>
+        <tr><td>工艺</td><td>无</td><td>7T SVT TT/FF；见 09</td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="result">12. 文字总表（与看板同一数据）</h2>
+    <p>图标看板在页顶 <a href="#dash">本次看板</a>。下面留表方便对照原始 <code>*.summary.rpt</code>。</p>
+    <table>
+      <thead><tr><th>检查</th><th>结果</th><th>含义</th></tr></thead>
+      <tbody>
+        <tr><td>VCS vlogan</td><td><strong>通过</strong>（16 个文件全部 Parsing，无 Error）</td><td>语法、package、端口对 VCS 合法</td></tr>
+        <tr><td>SpyGlass SGDC</td><td><strong>通过</strong>（clock/reset 0 fatal）</td><td><code>clk</code> / <code>rst_n</code> 在 elaborated 的 <code>llc_top</code> 上找得到</td></tr>
+        <tr><td><code>lint/lint_rtl</code></td><td>0 Fatal，0 Error，171 Warning</td><td>无语法/综合崩溃；warning 见第 15 节</td></tr>
+        <tr><td><code>adv_lint/adv_lint_struct</code></td><td>0 Error；<strong>2 处 SYNTH_12608（疑似 latch）</strong></td><td>无组合环、抽出 3 个 FSM；latch 要人工看</td></tr>
+        <tr><td><code>cdc/clock_reset_integrity</code></td><td>时钟/复位已 propagate；1 个 Error 是 <strong>license</strong></td><td>单时钟单异步复位结构完整</td></tr>
+        <tr><td>黑盒</td><td><strong>仅</strong> <code>llc_sram_1rw</code></td><td>tag / ROB / bank 命令结构体已真正综合</td></tr>
+      </tbody>
+    </table>
+    <div class="ok">前端结构检查通过。进 DC 之前仍建议看第 14 节两处疑似 latch；不必先清 171 条 STARC/W415a。真库 SMOKE 已跑：DC <code>check_design</code> 没有推断 latch。看板见 <a href="09_synthesis.html#dash">09</a>。</div>
+
+    <h2 id="numbers">13. 数字总表</h2>
+    <p>摘自各 goal 的 Results Summary / <code>*.summary.rpt</code>。</p>
+    <table>
+      <thead><tr><th>Goal</th><th>Fatal</th><th>Error</th><th>Warning</th><th>Info</th><th>备注</th></tr></thead>
+      <tbody>
+        <tr><td>vlogan</td><td>—</td><td>0</td><td>—</td><td>—</td><td>CPU ~0.07 s</td></tr>
+        <tr><td>lint/lint_rtl</td><td>0</td><td>0</td><td>171</td><td>6</td><td>Policy lint 136 + starc2005 33 + 工具 2</td></tr>
+        <tr><td>adv_lint/adv_lint_struct</td><td>0</td><td>0</td><td>4</td><td>18</td><td>含 2 条 SYNTH_12608</td></tr>
+        <tr><td>cdc/clock_reset_integrity</td><td>0</td><td>1</td><td>2</td><td>8</td><td>Error = <code>Ac_license01</code></td></tr>
+      </tbody>
+    </table>
+    <p>时钟矩阵（SpyGlass 内部综合后的寄存器，含 tag 触发器，不含 SRAM 宏）：</p>
+    <ul>
+      <li>时钟：<code>llc_top.clk</code>，全部上升沿，无时钟门控报告</li>
+      <li>复位：<code>llc_top.rst_n</code>，异步清零</li>
+      <li>正沿 FF 约 <strong>359265</strong>（4 个 bank 的 tag/PLRU 展开成 FF 后这个量级正常）</li>
+      <li><code>Av_initstate01</code>：约 97% 时序输出有 set/reset 初值</li>
+    </ul>
+    <p>抽出的 FSM：</p>
+    <table>
+      <thead><tr><th>实例</th><th>状态数</th><th>转移数</th><th>源码</th></tr></thead>
+      <tbody>
+        <tr><td><code>u_mst.st</code></td><td>7</td><td>9</td><td><code>llc_axi_master.sv:137</code></td></tr>
+        <tr><td><code>g_bank[0].u_bank.state</code></td><td>15</td><td>27</td><td><code>llc_bank.sv:444</code></td></tr>
+        <tr><td><code>u_split.st</code></td><td>6</td><td>7</td><td><code>llc_cross_split.sv:119</code></td></tr>
+      </tbody>
+    </table>
+    <p><code>llc_bank.inst_cnt</code> 被 STARC 当成 FSM，adv_lint 的 <code>Av_fsminf01</code> 没把它列进上表。复杂度最高的是 <code>llc_cross_split</code>（max cyclomatic 1120），来自按字节拆扇区的循环。</p>
+
+    <h2 id="latch">14. 必须人工看的两处疑似 latch</h2>
+    <p><code>SYNTH_12608</code>：SpyGlass 认为 <code>always_comb</code> 的行为和 latch 一致。综合器若真推断 latch，后端时序 / DFT 都会痛，不能当普通 warning 丢掉。</p>
+
+    <h3>14.1 <code>llc_cross_split.sv:47</code> — <code>c_s0</code> / <code>c_s1</code></h3>
+    <pre><code>always_comb begin
+  c_s0 = '0;
+  c_s1 = '0;
+  span = 9'(1 &lt;&lt; in_req.size);
+  for (i = 0; i &lt; span; i++) begin
+    a = in_req.addr + AXI_ADDR_W'(i);
+    if (a[7] == in_req.addr[7])
+      c_s0[a[4:0]] = 1'b1;
+    else
+      c_s1[a[4:0]] = 1'b1;
+  end
+end</code></pre>
+    <p>块开头已经把两个向量清零，再按变量索引写 1。功能上是组合译码，不是“保持旧值”的锁存器。SpyGlass 对<strong>变量位选</strong>的赋值得不到静态全覆盖，就会报 latch。</p>
+    <p>处理：进 DC 后看 mapped 网表里有没有 <code>TLAT*</code>；若没有，记为工具假阳性，可 waiver。若有真 latch，把循环改成对 <code>i = 0..31</code> 的常量索引。</p>
+
+    <h3>14.2 <code>llc_fp32_alu.sv:102</code> — <code>xb_shift[0]</code></h3>
+    <pre><code>always_comb begin
+  if (ediff &gt;= 8'd27) begin
+    xb_shift = {27'b0, |xsrc};
+  end else begin
+    lost_mask = ...;
+    xb_shift    = xsrc &gt;&gt; ediff;
+    xb_shift[0] = xb_shift[0] | |(xsrc &amp; lost_mask);
+  end
+end</code></pre>
+    <p><code>else</code> 里对 <code>xb_shift</code> 先整向量赋值再改 bit0，是 sticky 移位，仍是组合。SpyGlass 把“读自己再写自己”看成 latch。同 14.1：DC 映射后确认无 latch 即可。同文件 <code>WRN_62</code>（<code>|xsrc</code> 建议加括号）是可读性，一行能改。</p>
+    <div class="ok">adv_lint 没有报组合环，也没有报“设计无法综合”。除这两处外，结构目标可以过。</div>
+
+    <h2 id="warn">15. lint_rtl warning 分类</h2>
+    <p>171 条不要按条数排优先级，按规则看。</p>
+
+    <h3>15.1 可忽略或批量风格（约占 80%+）</h3>
+    <p><strong>W415a × 84，STARC05-2.2.3.3 × 28。</strong> 同一 <code>always_ff</code> / <code>always_comb</code> 里对同一信号赋多次。本设计大量模式是：结构体先 <code>x &lt;= y;</code> 再改 <code>x.field</code>；<code>for</code> 里找 first-match（<code>gnt_id</code>、<code>mshr_free_idx</code>、<code>hit_way</code>）。这是合法 SV，STARC 不喜欢。不是多驱动（多驱动会是另一条规则，本次没有）。</p>
+    <p><strong>STARC05-2.11.3.1 × 4。</strong> <code>llc_axi_master.st</code>、<code>llc_bank.state</code>、<code>llc_bank.inst_cnt</code>、<code>llc_cross_split.st</code> 都把下一状态和输出写在同一个 <code>always_ff</code>。单 always FSM，不必拆成两段。</p>
+    <p><strong>CMD_define02 × 1。</strong> filelist 带了 <code>+define+SYNTHESIS</code>，RTL 里目前没有用这个宏。留着是为了以后和 DC 对齐。可忽略。</p>
+
+    <h3>15.2 建议记一笔、不必立刻改 RTL</h3>
+    <p><strong>STARC05-1.3.1.3 × 1</strong> — <code>llc_data_array.sv:32</code> 的异步复位 <code>rst_n</code>，又出现在 <code>llc_fifo</code> 的 <code>mem_reg[..].EN</code>。</p>
+    <p>原因：<code>llc_fifo</code> 的 <code>always_ff @(posedge clk or negedge rst_n)</code> 里只复位 <code>wptr/rptr/count</code>，<code>mem[]</code> 在 <code>else</code> 里靠 <code>we &amp;&amp; !full</code> 写。同一根 <code>rst_n</code> 对一部分 FF 是异步复位，对 FIFO 存储是“复位分支不碰、使能才写”。功能上 FWFT FIFO 不复位内容是常见实现。若后端 DFT 要求全复位，再给 mem 加复位或拆时钟使能。</p>
+    <p><strong>W240 × 9</strong>（外加 1 条 Info 指向 SignalUsageReport）：</p>
+    <table>
+      <thead><tr><th>位置</th><th>信号</th><th>怎么看</th></tr></thead>
+      <tbody>
+        <tr><td><code>llc_axi_master</code></td><td><code>m_bid</code>、<code>m_rid</code></td><td>主接口把 ID 从命令带回；若永远 in-order 单 outstanding，可以不读返回 ID。集成时仍应把端口接到 SoC。</td></tr>
+        <tr><td><code>llc_bank</code></td><td><code>mem_rsp_i</code> 各字段</td><td>结构体端口拆开后，bank 实际握手用旁边的 <code>mem_rsp_v</code>。确认 fill 数据走 data 阵列 / master，避免响应元数据写了没消费。</td></tr>
+      </tbody>
+    </table>
+    <p>SRAM 空壳的 <code>clk/ce/we/...</code> 未读不再出现在这 9 条里（模块被 <code>stop</code>）。这是预期。</p>
+    <p><strong>W528 × 43。</strong> 写了没读：结构体整份寄存后只用部分字段，会每字段报一次。典型：<code>llc_axi_slave</code> 的 <code>b_q.*</code> / <code>r_q.*</code>；<code>llc_cross_split</code> 的 <code>hold.*</code> / <code>r0.*</code>；<code>llc_atomic_alu.byte_off</code>（算了 <code>addr[5:0]</code> 但 32B beat 实际用 <code>addr[4:2]</code>）；<code>llc_top.g_bank[*].fifo_af</code>。这些是死字段 / 预留，不是 X 传播。</p>
+
+    <h3>15.3 工具 / 环境，不是 RTL</h3>
+    <table>
+      <thead><tr><th>规则</th><th>出现在</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td><code>Ac_license01</code> Error</td><td>CDC goal</td><td><code>Ar_converge01</code> 需要 Advanced_CDC。单时钟 IP 不依赖这条。</td></tr>
+        <tr><td><code>InfoAnalyzeBBox</code></td><td>三个 goal</td><td>明确写了：<code>llc_sram_1rw</code> because Stop applied。正确。</td></tr>
+        <tr><td><code>Propagate_Clocks</code> / <code>Propagate_Resets</code></td><td>CDC</td><td>约束生效：<code>llc_top.clk</code> 域、<code>llc_top.rst_n</code> 已传播。</td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="old">16. 不要和修 SGDC 之前的旧 log 混看</h2>
+    <p>上一轮失败特征：<code>SGDCSTX_003</code> / <code>SGDC_clock01 Fatal: clk not found</code>；<code>SYNTH_5273</code> + <code>ErrorAnalyzeBBox</code>（<code>llc_top</code> / <code>llc_tag_array</code> / <code>llc_id_reorder</code> 被当成黑盒）。根因是默认 <code>mthresh=4096</code>，不是端口真的不叫 <code>clk</code>。</p>
+    <p>修好以后：SGDC Checks = 0 error；黑盒只剩 SRAM；lint_rtl 才出现上面那些真实编码 warning。以 <code>lint/reports/*.rpt</code> 的时间戳（本次 2026-09-20 15:33–15:34）为准。</p>
+
+    <h2 id="not">17. 还没做、也不该从这份报告推断的事</h2>
+    <ul>
+      <li><strong>时序 / 面积</strong>：本页 SpyGlass 内部综合的 FF 数不能拿去报面积。SMOKE DC 数字在 <a href="09_synthesis.html#dash">09</a>。</li>
+      <li><strong>多时钟 CDC</strong>：没有第二时钟，也没有 Advanced_CDC license。</li>
+      <li><strong>SRAM 时序模型</strong>：空壳只有端口，没有 setup/hold。</li>
+      <li><strong>功能正确性</strong>：lint 不跑 case；仍以 <code>tb/</code> / <code>tb_axi_vip</code> 为准。</li>
+      <li><strong>DC SMOKE 7T SVT</strong>：~20k FF、WNS 0.00、65.6k µm²，和本页 4 bank tag-FF 不是同一设计点。</li>
+    </ul>
+
+    <h2 id="next">18. 真库已经接上之后</h2>
+    <ol>
+      <li>7T SVT 三份 <code>.db</code> 已在 <code>/home/ray/ic/cell_lib/</code>，<code>syn/dc/tech.tcl</code> 已指向它们。</li>
+      <li><code>SMOKE=1</code> + <code>compile_ultra</code> 已跑通，网表是 <code>BWP7T40P140</code> 单元。看板：<a href="09_synthesis.html#dash">09</a>。</li>
+      <li>对 14.1 / 14.2 在 mapped 网表里搜 latch；DC 这次没有推断 latch，可考虑 waiver <code>SYNTH_12608</code>。</li>
+      <li>再考虑 SS 角当 target、或 <code>SMOKE=0</code> 完整几何；tag 若仍是 FF，面积会很大，产品应换成 tag compiler 宏。</li>
+      <li>lint 侧不必等换库，可按现在脚本回归。</li>
+    </ol>
+    <div class="pager" id="pager"></div>
+  </main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>15 PrimeTime · LLC RTL</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">LLC RTL</div>
+    <h1>Last Level Cache</h1>
+    <div class="tag">AXI5 · PIPT · Sectored</div>
+    <nav id="nav"></nav>
+  </aside>
+  <main>
+    <div class="crumb">文档 / 综合</div>
+    <h1 class="page">15 PrimeTime 签核时序</h1>
+    <p class="lead">用布线网表 + SPEF 做静态时序，写出给门级仿真的 SDF。脚本逐行注释在 <code>syn/pt/*.tcl</code>。本页记下 PT 是什么、技术细节、以及本 IP 这次怎么跑。</p>
+    <div class="jump">
+      <a href="#dash">本次看板</a>
+      <a href="#what">PT 是什么</a>
+      <a href="#place">流程位置</a>
+      <a href="#tech">技术细节</a>
+      <a href="#ip">本 IP 过程</a>
+      <a href="#files">文件注释</a>
+      <a href="#run">怎么跑</a>
+      <a href="#rpt">读报告</a>
+      <a href="#logs">逐文件分析</a>
+      <a href="#viz">可视化</a>
+      <a href="#fix">怎么修</a>
+      <a href="#sdf">SDF 怎么用</a>
+      <a href="#limit">不是签核</a>
+    </div>
+
+    <h2 id="dash">本次看板 · 2026-09-21</h2>
+    <p style="color:var(--muted);font-size:13px;margin:0 0 8px">PrimeTime V-2023.12-SP2 · 输入 ICC2 <code>llc_top.routed.v</code> + typical/rcbest SPEF · 7T SVT TT setup / FF hold · 原始 <code>syn/pt/reports/</code></p>
+    <div class="verdict" style="background:#fffbeb;border-color:#e0c86a" id="verdict">
+      <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M14 4l12 20H2L14 4z" fill="#6a5200"/><path d="M14 12v6" stroke="#fff4c8" stroke-width="2.2" stroke-linecap="round"/><circle cx="14" cy="21.2" r="1.2" fill="#fff4c8"/></svg>
+      <div>
+        <strong>PT 跑通，setup 与 ICC2 对齐，SDF 已写 · 仍不是签核</strong>
+        <span>TT setup WNS −0.11 / 283 条（ICC2 −0.11 / 263）。FF hold WNS −0.01（同一对 <code>ev_s0_reg_621_ → cmd_reg_data0__621_</code>）。
+        SPEF 反标 105 365 网。SDF 各 100 MB。无 SS / SI / 真 SRAM。</span>
+      </div>
+    </div>
+    <div class="kpi-grid" id="kpis">
+      <div class="kpi warn">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M6 18h16M8 18V8h12v10" fill="none" stroke="#6a5200" stroke-width="2"/><path d="M8 14h12" stroke="#6a5200" stroke-width="2"/></svg>
+        <div class="kpi-body"><div class="num">setup −0.11</div><div class="lab">TT · clk 283 条 · 路径 2.33 ns</div></div>
+      </div>
+      <div class="kpi warn">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M6 10h16M8 10v10h12V10" fill="none" stroke="#6a5200" stroke-width="2"/><path d="M8 14h12" stroke="#6a5200" stroke-width="2"/></svg>
+        <div class="kpi-body"><div class="num">hold −0.01</div><div class="lab">FF · 与 ICC2 同一条短路径</div></div>
+      </div>
+      <div class="kpi pass">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><rect x="5" y="8" width="18" height="14" rx="2" fill="none" stroke="#1f4d3a" stroke-width="2"/><path d="M10 13h8M10 17h5" stroke="#1f4d3a" stroke-width="1.6"/></svg>
+        <div class="kpi-body"><div class="num">SDF 两份</div><div class="lab">tt + ff · 各 100 MB · 含 INTERCONNECT</div></div>
+      </div>
+      <div class="kpi pass">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="12" fill="none" stroke="#1f4d3a" stroke-width="2"/><path d="M8 14.5l4 4 8-9" fill="none" stroke="#1f4d3a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <div class="kpi-body"><div class="num">105 365 网</div><div class="lab">SPEF RC 已反标 · 17 s</div></div>
+      </div>
+    </div>
+
+    <h2 id="what">PrimeTime 是什么</h2>
+    <p>PrimeTime（PT）是 <strong>静态时序分析</strong> 工具：不跑仿真向量，只按约束把寄存器到寄存器、输入到寄存器、寄存器到输出的路径算一遍，给出 WNS / TNS / 违例条数。</p>
+    <table>
+      <thead><tr><th>工具</th><th>算什么延迟</th><th>输出</th><th>不能当</th></tr></thead>
+      <tbody>
+        <tr><td>DC</td><td>单元延迟 + <em>线载模型</em>（本次 ZeroWireload ≈ 互连 0）</td><td><code>mapped.v</code> + DC SDF</td><td>布线后仿真</td></tr>
+        <tr><td>ICC2</td><td>单元 + TLU+ 估 RC，时钟已 propagated</td><td>版图、SPEF、routed.v</td><td>签核 SDF（ICC2 不写这份）</td></tr>
+        <tr><td>PT</td><td>同一套库 + <em>SPEF 反标</em> 的互连 R/C</td><td>STA 报告 + SDF</td><td>布局布线本身</td></tr>
+      </tbody>
+    </table>
+    <p>为什么不直接用 ICC2 的 WNS：P&amp;R 引擎为了速度用近似抽取；签核习惯把网表和寄生拿到 PT 再算一遍。门级仿真也只认 SDF，不认 ICC2 会话。</p>
+    <div class="flow">
+      <div><strong>1 读网表</strong> Verilog 门级（<code>llc_top.routed.v</code>）+ 标准单元 .db</div>
+      <div><strong>2 读约束</strong> SDC：周期、uncertainty、IO delay、false path</div>
+      <div><strong>3 反标寄生</strong> SPEF 把每根网的 R/C 标到设计上</div>
+      <div><strong>4 update_timing</strong> 重算 arrival / required / slack</div>
+      <div><strong>5 报告 + SDF</strong> 给人看的 rpt，给 VCS 的 sdf</div>
+    </div>
+
+    <h2 id="place">在整条后端里的位置</h2>
+    <p>RTL → Lint → DC 综合 → ICC2 布局 → CTS → 布时钟/hold/布信号 → <strong>PT</strong> → 门级仿真。本 IP 现在停在「SPEF 已有，PT 第一次」。</p>
+    <table>
+      <thead><tr><th>阶段</th><th>时钟模型</th><th>互连</th><th>本 IP 数字（clk 组）</th></tr></thead>
+      <tbody>
+        <tr><td>DC</td><td>理想沿</td><td>0</td><td>setup 0.00 · hold −0.04</td></tr>
+        <tr><td>CTS <code>build_clock</code></td><td>树，无金属</td><td>CTO 估计</td><td>setup −0.01 · hold −0.14</td></tr>
+        <tr><td>route + final_opto</td><td>时钟金属</td><td>TLU+</td><td>setup −0.00 · hold −0.01</td></tr>
+        <tr><td>route_opt</td><td>同上</td><td>信号真线</td><td>setup −0.11 · hold −0.01</td></tr>
+        <tr><td>PT（本页）</td><td>SPEF 上的时钟网</td><td>SPEF RC 105 365 网</td><td>setup −0.11 · hold −0.01</td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="tech">技术细节</h2>
+    <h3>SPEF</h3>
+    <p>Standard Parasitic Exchange Format。ICC2 <code>write_parasitics</code> 按角拆了两份：</p>
+    <ul>
+      <li><code>llc_top.spef.typical_25.spef</code> — 标 <code>PARASITIC_TECH typical at 25C</code>，给 TT setup</li>
+      <li><code>llc_top.spef.rcbest_25.spef</code> — RC best（线电阻电容偏小、互连更快），给 FF hold</li>
+    </ul>
+    <p><code>read_parasitics</code> 之后，单元输出负载不再是默认 pin cap，互连延迟按 RC 树走。没读 SPEF 的 PT 和 DC 几乎一样，没有意义。</p>
+    <h3>SDF</h3>
+    <p>Standard Delay Format。每条时序弧写成 <code>IOPATH</code> / <code>INTERCONNECT</code> 延迟。VCS 用 <code>$sdf_annotate</code> 把延迟贴到门级网表上，仿真才有「布线后」的 clk-Q 和线延。</p>
+    <p>DC 的 <code>syn/netlist/llc_top.sdf</code> 互连是 0，只能验证逻辑，不能验证 2 ns 周期。PT 这份才是给后仿的。</p>
+    <h3>max / min</h3>
+    <ul>
+      <li><strong>max delay = setup</strong>：数据要在下一拍捕获沿之前到。慢角 + 偏大 RC 更严。本 IP：TT + typical SPEF。</li>
+      <li><strong>min delay = hold</strong>：数据不能在本拍捕获沿之前冲进去。快角 + 偏小 RC 更严。本 IP：FF + rcbest SPEF。</li>
+    </ul>
+    <h3>propagated clock 与 CRPR</h3>
+    <p>ICC2 SDC 里有 <code>set_propagated_clock</code>：时钟不再是理想 0，发射沿和捕获沿各走自己的树延迟。两边都偏大时，公共路径被算了两次悲观。<code>timing_remove_clock_reconvergence_pessimism</code>（CRPR）把公共段减掉，hold 才接近硅上。</p>
+    <h3>uncertainty 0.10 ns</h3>
+    <p>SDC 从 DC 带到 ICC2 再到 PT，没改。2 ns 周期里它吃掉 5%。CTS 后真实 skew 已经在 propagated 里，0.10 主要是 jitter / 余量。剩余 hold −0.01 往往就是它，不是树没长好。</p>
+    <h3>本机不开的</h3>
+    <ul>
+      <li><strong>SI / 串扰</strong>：要 PrimeTime-SI 和干净耦合电容。SMOKE 无 PG，<code>si_enable_analysis false</code>。</li>
+      <li><strong>AOCV / POCV</strong>：片上波动降额。没有 derate 表就不开。</li>
+      <li><strong>DMSA</strong>：多场景一次跑。本次两遍顺序分析，数字和 ICC2 的 func_tt / func_ff 一一对应，好记。</li>
+    </ul>
+
+    <h2 id="ip">本 IP 的 PT 过程</h2>
+    <p>依据：和 DC/ICC2 同一套 7T SVT、同一份 2.00 ns SDC、只用 route_opt 之后的网表。不读 <code>mapped.v</code>，不重做 CTS。</p>
+    <table>
+      <thead><tr><th>步骤</th><th>做什么</th><th>依据</th><th>不采用</th></tr></thead>
+      <tbody>
+        <tr><td>输入</td><td><code>llc_top.routed.v</code> + routed.sdc + 两份 SPEF</td><td>时钟和信号都已详细布线</td><td>DC mapped.v / CTS 无金属网表</td></tr>
+        <tr><td>SRAM</td><td>空壳 <code>syn/pt/sram_bb.v</code></td><td>routed.v 没有宏 module 体，PT 无 LEF</td><td>行为 SRAM（会变海量 FF）</td></tr>
+        <tr><td>约束</td><td><code>read_sdc</code> routed.sdc</td><td>已含 propagated + uncertainty 0.10 + SRAM max_delay 1.4</td><td>再 source DC constraints（会变回理想时钟）</td></tr>
+        <tr><td>TT 遍</td><td>oc <code>tt0p9v25c</code> + typical SPEF + <code>report_timing -delay max</code></td><td>对齐 ICC2 <code>func_tt</code></td><td>用 SS 当第一次 SMOKE</td></tr>
+        <tr><td>FF 遍</td><td>清 SPEF → oc <code>ffg0p88v0c</code> + rcbest + <code>-delay min</code></td><td>对齐 ICC2 <code>func_ff</code>；rcbest 让 hold 更严</td><td>TT 上看 hold</td></tr>
+        <tr><td>SDF</td><td>各写一份 tt / ff</td><td>后仿 setup 用 tt，hold 竞赛用 ff</td><td>ICC2 <code>write_sdf</code>（本机流程不走）</td></tr>
+      </tbody>
+    </table>
+    <p>对照（<code>clk</code> 组）：</p>
+    <table>
+      <thead><tr><th></th><th>ICC2 03 route_opt</th><th>PT 本次</th></tr></thead>
+      <tbody>
+        <tr><td>setup WNS / 条 / TNS</td><td>−0.11 / 263 / −14.4</td><td>−0.11 / 283 / −15.6</td></tr>
+        <tr><td>hold WNS</td><td>−0.01 / 100 条</td><td>−0.01（PT 把所有微负都计入，条数 2222）</td></tr>
+        <tr><td>setup 终点</td><td><code>cmd_reg_beat_data</code></td><td>同</td></tr>
+        <tr><td>hold 起终点</td><td><code>ev_s0_reg_621_ → cmd_reg_data0__621_</code></td><td>同</td></tr>
+        <tr><td>叶单元</td><td>104 046</td><td>104 046</td></tr>
+      </tbody>
+    </table>
+    <p>量级一致，反标有效。PT hold 条数更多，是统计口径，不是 hold 突然坏了：最差仍是 −0.01 + uncertainty 0.10。</p>
+    <table>
+      <thead><tr><th>时间</th><th>步骤</th><th>结果</th></tr></thead>
+      <tbody>
+        <tr><td>布线 15:55</td><td>ICC2 写出 SPEF / routed.v</td><td>105 365 网详细布完</td></tr>
+        <tr><td>脚本</td><td><code>syn/pt/*</code> + <code>run_pt.sh</code> + <code>setup.sh</code> 加 PT_HOME</td><td>见下节文件注释</td></tr>
+        <tr><td>17:05:46</td><td><code>bash syn/scripts/run_pt.sh</code></td><td>第一次 <code>pt_shell</code> 因 Rocky 8.10 libkrb5 与 PT 自带 k5crypto 冲突退出。外壳加 <code>LD_PRELOAD</code> 系统 krb5+openssl 1.1 后起来。PT-063（未设 Library Compiler）可忽略，.db 已是编译好的。</td></tr>
+        <tr><td>link</td><td>SRAM 空壳</td><td>第一次 ANSI 端口触发 SVR-4，PT 用 LNK-043 自动建黑盒。已改成 Verilog-1995。叶 104 046，与 ICC2 一致。</td></tr>
+        <tr><td>17:05:56</td><td>TT + typical SPEF</td><td>clk setup WNS −0.11 / TNS −15.62 / 283 条；路径 2.33 ns / 74 级。终点仍是 <code>cmd_reg_beat_data</code>。反标 105 365 网，未标 880（无驱动/无负载）。</td></tr>
+        <tr><td>17:06:02</td><td>FF + rcbest SPEF</td><td>clk hold WNS −0.01 / TNS −3.08 / 2222 条。最差路径与 ICC2 03 相同：<code>ev_s0_reg_621_ → cmd_reg_data0__621_</code>，uncertainty 0.10 仍占大头。</td></tr>
+        <tr><td>17:06</td><td>SDF</td><td><code>llc_top.pt.tt.sdf</code> / <code>.pt.ff.sdf</code> 各 100 MB，含 <code>INTERCONNECT</code>（不是 DC 那种互连 0）。会话 17 s / 4.9 GB。</td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="files">文件与注释要点</h2>
+    <p>每个脚本文件头都有「文件 / 作用 / 为什么」；命令旁边有中文。这里只做索引，细节以源文件为准。</p>
+    <table>
+      <thead><tr><th>文件</th><th>作用</th><th>关键注释点</th></tr></thead>
+      <tbody>
+        <tr><td><code>setup.sh</code></td><td>环境</td><td>新增 <code>PT_HOME=/opt/Synopsys/prime/V-2023.12-SP2</code>，bin 进 PATH</td></tr>
+        <tr><td><code>syn/scripts/run_pt.sh</code></td><td>外壳</td><td><code>set -euo pipefail</code>；检查 routed.v / SPEF；Rocky 8 上给 pt_shell 预加载系统 krb5+openssl 1.1（PT 自带 k5crypto 和系统 libkrb5 符号对不上）；<code>pt_shell -f</code> + tee</td></tr>
+        <tr><td><code>syn/pt/defaults.tcl</code></td><td>旋钮</td><td>库文件名、OC 名、网表/SPEF 路径；都可 <code>-x</code> 覆盖</td></tr>
+        <tr><td><code>syn/pt/sram_bb.v</code></td><td>SRAM 空壳</td><td>必须 Verilog-1995 端口；ANSI 会 SVR-4。模块名必须和 ICC2 例化一致</td></tr>
+        <tr><td><code>syn/pt/run_pt.tcl</code></td><td>主流程</td><td>link → read_sdc → 两遍 <code>pt_corner</code>（清寄生、换 OC、读 SPEF、报告、write_sdf）</td></tr>
+      </tbody>
+    </table>
+    <p><code>run_pt.tcl</code> 里值得单独看的命令：</p>
+    <ul>
+      <li><code>set_app_var timing_remove_clock_reconvergence_pessimism true</code> — CRPR</li>
+      <li><code>read_sdc</code> 而不是 <code>source</code> DC 约束 — 保留 propagated</li>
+      <li><code>remove_annotated_parasitics -all</code> — TT 切 FF 时必须清，否则电容串角</li>
+      <li><code>read_parasitics -keep_capacitive_coupling</code> — 耦合当接地；失败则退回普通读</li>
+      <li><code>write_sdf -context verilog -input_port_nets -output_port_nets</code> — 给 VCS 层次和端口网</li>
+    </ul>
+
+    <h2 id="run">怎么跑</h2>
+    <pre><code>source setup.sh
+bash syn/scripts/run_pt.sh</code></pre>
+    <p>日志 <code>syn/pt/logs/pt.log</code>。搜 <code>PT: read_parasitics</code>、<code>PT corner</code>、<code>write_sdf</code>、<code>PT done</code>。SPEF 很大，读寄生可能要几分钟。</p>
+    <p>覆盖工作条件名（若库里 OC 字符串不同）：</p>
+    <pre><code>bash syn/scripts/run_pt.sh -x 'set OC_TT tt0p9v25c; set OC_FF ffg0p88v0c'</code></pre>
+
+    <h2 id="rpt">报告怎么看</h2>
+    <p>WNS 是最差一条 slack；TNS 是所有负 slack 之和；NVP 是违例条数。和 <a href="13_cts.html#metrics">13 指标说明</a> 同一套。只信 <code>clk</code> 组；<code>in2reg</code> / IO 无板级时序，忽略。</p>
+    <p>建议顺序：<code>pt.log</code> 确认无致命错误 → <code>tt_qor</code> / <code>ff_qor</code> → 最差路径 → <code>*_annotated</code> → <code>*_constraint</code> 直方图 → <code>check_timing</code>。</p>
+
+    <h2 id="logs">逐文件分析 · 2026-09-21 17:05</h2>
+    <p style="color:var(--muted);font-size:13px;margin:0 0 10px">会话 17 s / CPU 75 s / 4.9 GB。原始文件在 <code>syn/pt/</code>。下面每份都对照本次数字，不是模板说明。</p>
+
+    <h3>会话日志</h3>
+    <table>
+      <thead><tr><th>文件</th><th>大小</th><th>这次实际说了什么</th></tr></thead>
+      <tbody>
+        <tr><td><code>logs/pt.log</code></td><td>486 KB · 6473 行</td><td>会话摘要 <strong>1 error / 625 warning / 47 info</strong>。两条 <code>Error:</code> 都不是时序算错：<code>PT-063</code> 未设 Library Compiler（.db 已编译，忽略）；<code>SVR-4</code> SRAM 空壳 ANSI 端口解析失败，随后 <code>LNK-005</code> + <code>LNK-043</code> 自动建了两个黑盒。Warning 里 512 条 <code>UITE-217</code> 是 SRAM <code>dout[0:255]</code>×2 way 被 <code>set_max_delay 1.4</code> 强行当终点；104 条 <code>RC-009</code> 是大驱缓冲对高阻网自动抬 drive-R；25 条 <code>CMD-041</code> 只是 Tcl 变量定义。结尾：Timing updates 2 次（TT / FF 各一次 full）。</td></tr>
+        <tr><td><code>work/parasitics_command.log</code></td><td>783 B</td><td>只记下 TT typical SPEF：0 error，<strong>105 365</strong> 网、2 360 202 C、2 254 837 R、耦合电容 <strong>0</strong>（无 PG、无 SI）。FF 的 rcbest 反标看 <code>ff_annotated.rpt</code>（数字与 TT 相同），这份 log 没有第二段。</td></tr>
+        <tr><td><code>work/pt_shell_command.log</code></td><td>43 KB</td><td>命令回放，排障用，不含 QoR。</td></tr>
+      </tbody>
+    </table>
+
+    <h3>QoR 与路径</h3>
+    <table>
+      <thead><tr><th>文件</th><th>大小</th><th>这次实际说了什么</th></tr></thead>
+      <tbody>
+        <tr><td><code>tt_qor.rpt</code></td><td>1.8 KB</td><td><strong>签核要看的 setup 角</strong>。clk setup WNS <strong>−0.11</strong> / TNS −15.62 / 283 条 / 路径 2.33 ns / 74 级。TT 上的 hold −0.02 / 2889 条是慢角保持，不当签核。面积 77 991（PT 不算互连）。max_transition 9061。</td></tr>
+        <tr><td><code>ff_qor.rpt</code></td><td>1.8 KB</td><td><strong>签核要看的 hold 角</strong>。clk hold WNS <strong>−0.01</strong> / TNS −3.08 / 2222 条 / 最短 0.31 ns / 4 级。FF 上的 setup −0.16 / 647 条是快角建立，比 TT 更负是因为捕获时钟也更快、uncertainty 仍 0.10，<em>不是</em>要用 FF 修 setup。max_transition 15 040。</td></tr>
+        <tr><td><code>tt_setup.rpt</code></td><td>239 KB · 最差 10 条</td><td>全部 <code>beat_old_reg_* → u_mst/cmd_reg_beat_data__*</code>，ALU/FP 在路上。第一条：发射 clk 0.20、到达 2.33、捕获 clk 0.31、unc −0.10、库 setup +0.01、要求 2.22、slack −0.11。CRPR 0.00。正 skew +0.11 已经在帮 setup。</td></tr>
+        <tr><td><code>tt_setup_all.rpt</code></td><td>498 KB</td><td>所有负 slack 建立路径全文。和 constraint 的 283 条对得上。</td></tr>
+        <tr><td><code>ff_hold.rpt</code></td><td>30 KB · 最差 10 条</td><td>第一条与 ICC2 03 相同：<code>ev_s0_reg_621_ → cmd_reg_data0__621_</code>。发射 0.17、数据 0.14、到达 0.31、捕获 0.20、unc +0.10、库 hold 0.02、要求 0.32、slack −0.01。公共点是 <code>clk</code> 端口，CRPR 减不掉。</td></tr>
+        <tr><td><code>ff_hold_all.rpt</code></td><td>113 KB</td><td>2222 条微负保持。绝大多数 slack 打印成 0.00（<code>VIOLATED: increase significant digits</code>）。</td></tr>
+      </tbody>
+    </table>
+
+    <h3>约束清单 / 反标 / 时钟 / 检查</h3>
+    <table>
+      <thead><tr><th>文件</th><th>大小</th><th>这次实际说了什么</th></tr></thead>
+      <tbody>
+        <tr><td><code>tt_constraint.rpt</code></td><td>1.3 MB · 12 367 行</td><td>setup 283：<code>cmd_reg_beat_data</code> 230 + <code>u_rob/expect_seq</code> 53。TT hold 2913（不当签核）。max_transition 9141（qor 记 9061，口径略差几个 pin）。没有 max_cap / pulse width 段。</td></tr>
+        <tr><td><code>ff_constraint.rpt</code></td><td>1.9 MB · 19 004 行</td><td>hold 2245（qor 2222）：几乎全是 −0.01 或 0.00。setup 647 是 FF 角旁证。max_transition 16 082。</td></tr>
+        <tr><td><code>tt_annotated.rpt</code> / <code>ff_annotated.rpt</code></td><td>各 1.3 KB</td><td>总网 106 245，RC network <strong>105 365</strong>，未标 <strong>880</strong>。未标 = 847 无驱动内部网 + 33 无负载端口网。有驱动有负载的 pin-to-pin <strong>0 漏标</strong>。耦合 0。</td></tr>
+        <tr><td><code>tt_clocks.rpt</code> / <code>ff_clocks.rpt</code></td><td>各 802 B</td><td><code>report_clock_skew</code> 的 Min/Max Delay 全是 <code>-</code>，只印出 uncertainty 0.10 和 transition 0.08。这次没有按 sink 展开的 latency 表，skew 数字要回 ICC2 <code>clock_latency.rpt</code>，或从路径上的 propagated network delay 读（setup 最差 0.20 / 0.31）。</td></tr>
+        <tr><td><code>tt_check_timing.rpt</code> / <code>ff_*</code></td><td>各 11 KB</td><td><code>no_input_delay</code>：只有 <code>rst_n</code>（已 <code>set_false_path</code>，无功能路径）。<code>no_driving_cell</code>：760 个有寄生的端口没 <code>set_driving_cell</code>（clk + AXI/APB）。<code>unconstrained_endpoints</code> / <code>no_clock</code> / loop / generated_clock 全空。SRAM dout 已被 max_delay 盖住。</td></tr>
+      </tbody>
+    </table>
+
+    <h3>写出的网表级文件</h3>
+    <table>
+      <thead><tr><th>文件</th><th>大小</th><th>这次实际说了什么</th></tr></thead>
+      <tbody>
+        <tr><td><code>netlist/llc_top.pt.tt.sdf</code></td><td>100 MB</td><td>TT 单元 + <code>INTERCONNECT</code>。给功能/setup 后仿。</td></tr>
+        <tr><td><code>netlist/llc_top.pt.ff.sdf</code></td><td>100 MB</td><td>FF 快角。给 hold 竞赛后仿。</td></tr>
+        <tr><td><code>netlist/llc_top.pt.sdc</code></td><td>377 KB</td><td>PT 写出的约束快照，与 routed.sdc 同源。</td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="viz">可视化</h2>
+    <p>数字来自上面那些 rpt，不是 ICC2 会话。签核对照只画 <strong>TT setup</strong> 和 <strong>FF hold</strong>；灰注释是错角旁证。</p>
+
+    <h3>ICC2 03 vs PT（clk 组）</h3>
+    <div class="chart2">
+      <div class="panel">
+        <h3>WNS ns（越靠近 0 越好）</h3>
+        <div class="bars">
+          <div class="bar-row"><span class="nm">ICC2 setup</span><div class="bar-track"><div class="bar-fill a" style="width:69%"></div></div><span class="bar-n">−0.11</span></div>
+          <div class="bar-row"><span class="nm">PT TT setup</span><div class="bar-track"><div class="bar-fill a" style="width:69%"></div></div><span class="bar-n">−0.11</span></div>
+          <div class="bar-row"><span class="nm">ICC2 hold</span><div class="bar-track"><div class="bar-fill c" style="width:6%"></div></div><span class="bar-n">−0.01</span></div>
+          <div class="bar-row"><span class="nm">PT FF hold</span><div class="bar-track"><div class="bar-fill c" style="width:6%"></div></div><span class="bar-n">−0.01</span></div>
+          <div class="bar-row"><span class="nm">PT FF setup*</span><div class="bar-track"><div class="bar-fill e" style="width:100%"></div></div><span class="bar-n">−0.16</span></div>
+        </div>
+        <p class="hist-cap">*FF setup 不是签核项。满刻度按 −0.16。</p>
+      </div>
+      <div class="panel">
+        <h3>违例条数 NVP</h3>
+        <div class="bars">
+          <div class="bar-row"><span class="nm">ICC2 setup</span><div class="bar-track"><div class="bar-fill a" style="width:12%"></div></div><span class="bar-n">263</span></div>
+          <div class="bar-row"><span class="nm">PT TT setup</span><div class="bar-track"><div class="bar-fill a" style="width:13%"></div></div><span class="bar-n">283</span></div>
+          <div class="bar-row"><span class="nm">ICC2 hold</span><div class="bar-track"><div class="bar-fill c" style="width:4%"></div></div><span class="bar-n">100</span></div>
+          <div class="bar-row"><span class="nm">PT FF hold</span><div class="bar-track"><div class="bar-fill b" style="width:100%"></div></div><span class="bar-n">2222</span></div>
+        </div>
+        <p class="hist-cap">WNS 对齐；PT hold 把所有 0.00 微负都计入，ICC2 只报更明显的 100 条。</p>
+      </div>
+    </div>
+
+    <h3>TT setup slack 分布（constraint 283 条）</h3>
+    <div class="panel">
+      <div class="hist" aria-label="TT setup slack histogram">
+        <div class="col"><i style="height:24%"></i><span>−.11</span></div>
+        <div class="col"><i style="height:27%"></i><span>−.10</span></div>
+        <div class="col"><i style="height:80%"></i><span>−.09</span></div>
+        <div class="col"><i style="height:100%"></i><span>−.08</span></div>
+        <div class="col"><i style="height:78%"></i><span>−.07</span></div>
+        <div class="col"><i style="height:71%"></i><span>−.06</span></div>
+        <div class="col"><i style="height:34%"></i><span>−.05</span></div>
+        <div class="col"><i style="height:76%"></i><span>−.04</span></div>
+        <div class="col"><i style="height:44%"></i><span>−.03</span></div>
+        <div class="col"><i style="height:34%"></i><span>−.02</span></div>
+        <div class="col"><i style="height:83%"></i><span>−.01</span></div>
+        <div class="col"><i class="c" style="height:39%"></i><span>0.00</span></div>
+      </div>
+      <p class="hist-cap">柱高 = 条数。峰值在 −0.08（41 条）。最差 10 条都是 −0.11。0.00 那 16 条是「VIOLATED: increase significant digits」。TNS −15.62 ≈ 这些负 slack 之和。</p>
+    </div>
+    <div class="chart2">
+      <div class="panel">
+        <h3>setup 终点家族</h3>
+        <div class="bars">
+          <div class="bar-row"><span class="nm">cmd_reg_beat_data</span><div class="bar-track"><div class="bar-fill a" style="width:100%"></div></div><span class="bar-n">230</span></div>
+          <div class="bar-row"><span class="nm">u_rob expect_seq</span><div class="bar-track"><div class="bar-fill b" style="width:23%"></div></div><span class="bar-n">53</span></div>
+        </div>
+        <p class="hist-cap">81% 仍是 master 命令拍数据（ALU 出来）。ROB 期望序号是第二簇，WNS 约 −0.07。</p>
+      </div>
+      <div class="panel">
+        <h3>最差建立预算 ns</h3>
+        <div class="budget">发射时钟    0.20     beat_old_reg_123_/CP
+数据路径    2.13     ALU / FP → MUX → D
+到达        2.33
+周期        2.00
+捕获时钟    0.31     cmd_reg_beat_data__18_/CP   （正 skew +0.11）
+CRPR        0.00
+uncertainty −0.10
+库 setup   +0.01
+要求        2.22
+slack       2.22 − 2.33 = −0.11
+</div>
+        <p class="hist-cap">周期被数据 2.13 + unc 0.10 吃光。修这条要减 ALU 级数或再收线，不是再长时钟树。</p>
+      </div>
+    </div>
+
+    <h3>FF hold slack 分布（constraint 2245 条）</h3>
+    <div class="panel">
+      <p style="font-size:13px;margin:0 0 8px">几乎全部贴在 0：<strong>31</strong> 条 −0.01，<strong>2214</strong> 条打印 0.00。WNS 仍是 −0.01，和 ICC2 同一条短路径。</p>
+      <div class="stack-bar" title="31 at -0.01, 2214 at 0.00">
+        <i style="width:1.4%;background:#b5471a"></i>
+        <i style="width:98.6%;background:#cbb892"></i>
+      </div>
+      <div class="legend">
+        <div><i style="background:#b5471a"></i>slack −0.01　<b>31</b></div>
+        <div><i style="background:#cbb892"></i>slack 0.00（微负，PT 全计入）　<b>2214</b></div>
+      </div>
+    </div>
+    <div class="chart2">
+      <div class="panel">
+        <h3>hold 终点家族（FF）</h3>
+        <div class="bars">
+          <div class="bar-row"><span class="nm">bank other</span><div class="bar-track"><div class="bar-fill a" style="width:100%"></div></div><span class="bar-n">825</span></div>
+          <div class="bar-row"><span class="nm">cmd_reg_data0</span><div class="bar-track"><div class="bar-fill b" style="width:39%"></div></div><span class="bar-n">322</span></div>
+          <div class="bar-row"><span class="nm">cmd_reg other</span><div class="bar-track"><div class="bar-fill d" style="width:36%"></div></div><span class="bar-n">295</span></div>
+          <div class="bar-row"><span class="nm">u_slv</span><div class="bar-track"><div class="bar-fill e" style="width:32%"></div></div><span class="bar-n">264</span></div>
+          <div class="bar-row"><span class="nm">other</span><div class="bar-track"><div class="bar-fill c" style="width:20%"></div></div><span class="bar-n">166</span></div>
+          <div class="bar-row"><span class="nm">bank ev_s0</span><div class="bar-track"><div class="bar-fill a" style="width:17%"></div></div><span class="bar-n">137</span></div>
+          <div class="bar-row"><span class="nm">u_rob other</span><div class="bar-track"><div class="bar-fill b" style="width:10%"></div></div><span class="bar-n">86</span></div>
+          <div class="bar-row"><span class="nm">beat_data</span><div class="bar-track"><div class="bar-fill d" style="width:6%"></div></div><span class="bar-n">49</span></div>
+          <div class="bar-row"><span class="nm">rsp_q</span><div class="bar-track"><div class="bar-fill e" style="width:6%"></div></div><span class="bar-n">48</span></div>
+        </div>
+        <p class="hist-cap">散在 bank / master 短径，不是单点。WNS 那条在 <code>cmd_reg_data0</code>。</p>
+      </div>
+      <div class="panel">
+        <h3>最差保持预算 ns</h3>
+        <div class="budget">发射时钟    0.17     ev_s0_reg_621_/CP
+最短数据    0.14     INV + NR2 + MUX2
+到达        0.31
+捕获时钟    0.20     cmd_reg_data0__621_/CP
+uncertainty +0.10
+库 hold     0.02
+要求        0.32
+slack       0.31 − 0.32 = −0.01
+</div>
+        <p class="hist-cap">拿掉 0.10 uncertainty 会变成 +0.09。再插 delay 只会恶化 setup。公共点是顶层 <code>clk</code>，CRPR 为 0。</p>
+      </div>
+    </div>
+
+    <h3>SPEF 反标</h3>
+    <div class="chart2">
+      <div class="panel">
+        <h3>106 245 网</h3>
+        <svg viewBox="0 0 200 200" width="200" height="200" aria-label="SPEF annotation donut">
+          <circle cx="100" cy="100" r="54" fill="none" stroke="#efe6d4" stroke-width="22"/>
+          <circle cx="100" cy="100" r="54" fill="none" stroke="#1f4d3a" stroke-width="22"
+            stroke-dasharray="336.5 339.3" transform="rotate(-90 100 100)"/>
+          <circle cx="100" cy="100" r="54" fill="none" stroke="#b5471a" stroke-width="22"
+            stroke-dasharray="2.8 339.3" stroke-dashoffset="-336.5" transform="rotate(-90 100 100)"/>
+          <text x="100" y="96" text-anchor="middle" font-size="18" font-weight="700" fill="#1c1915" font-family="Segoe UI, sans-serif">99.2%</text>
+          <text x="100" y="114" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">RC annotated</text>
+        </svg>
+        <div class="legend">
+          <div><i style="background:#1f4d3a"></i>RC network　<b>105 365</b></div>
+          <div><i style="background:#b5471a"></i>未反标　<b>880</b>（847 无驱动 + 33 无负载端口）</div>
+          <div><i style="background:#4a5a8a"></i>耦合电容　<b>0</b></div>
+        </div>
+      </div>
+      <div class="panel">
+        <h3>网类型</h3>
+        <div class="bars">
+          <div class="bar-row"><span class="nm">internal p2p</span><div class="bar-track"><div class="bar-fill c" style="width:97%"></div></div><span class="bar-n">103 049</span></div>
+          <div class="bar-row"><span class="nm">driverless</span><div class="bar-track"><div class="bar-fill a" style="width:13%"></div></div><span class="bar-n">1 359</span></div>
+          <div class="bar-row"><span class="nm">boundary p2p</span><div class="bar-track"><div class="bar-fill b" style="width:14%"></div></div><span class="bar-n">1 505</span></div>
+          <div class="bar-row"><span class="nm">loadless int.</span><div class="bar-track"><div class="bar-fill d" style="width:3%"></div></div><span class="bar-n">299</span></div>
+          <div class="bar-row"><span class="nm">loadless port</span><div class="bar-track"><div class="bar-fill e" style="width:1%"></div></div><span class="bar-n">33</span></div>
+        </div>
+        <p class="hist-cap">driverless 里 512 根仍标了 RC（多半是 SRAM dout 空壳网），847 根完全没 SPEF。有驱动有负载的网 0 漏标。</p>
+      </div>
+    </div>
+
+    <h3>max_transition 与 check_timing</h3>
+    <div class="chart2">
+      <div class="panel">
+        <h3>TT max_tran 9141 pin（constraint）</h3>
+        <div class="bars">
+          <div class="bar-row"><span class="nm">bank internal</span><div class="bar-track"><div class="bar-fill a" style="width:100%"></div></div><span class="bar-n">2064</span></div>
+          <div class="bar-row"><span class="nm">u_rob</span><div class="bar-track"><div class="bar-fill b" style="width:99%"></div></div><span class="bar-n">2047</span></div>
+          <div class="bar-row"><span class="nm">FF CP</span><div class="bar-track"><div class="bar-fill d" style="width:99%"></div></div><span class="bar-n">2037</span></div>
+          <div class="bar-row"><span class="nm">u_mst</span><div class="bar-track"><div class="bar-fill e" style="width:76%"></div></div><span class="bar-n">1574</span></div>
+          <div class="bar-row"><span class="nm">u_slv</span><div class="bar-track"><div class="bar-fill c" style="width:40%"></div></div><span class="bar-n">821</span></div>
+          <div class="bar-row"><span class="nm">buf/inv/cts</span><div class="bar-track"><div class="bar-fill b" style="width:19%"></div></div><span class="bar-n">388</span></div>
+          <div class="bar-row"><span class="nm">m_* ports</span><div class="bar-track"><div class="bar-fill a" style="width:1%"></div></div><span class="bar-n">19</span></div>
+        </div>
+        <p class="hist-cap">WNS −0.04，在 <code>m_wdata[111]</code>（要求 0.08 / 实际 0.12）。qor 记 9061；FF 角 15 040。SDC 的 0.08 对 28 nm 偏紧，不是 setup −0.11 的主因。</p>
+      </div>
+      <div class="panel">
+        <h3>check_timing</h3>
+        <div class="bars">
+          <div class="bar-row"><span class="nm">no driving cell</span><div class="bar-track"><div class="bar-fill a" style="width:100%"></div></div><span class="bar-n">760</span></div>
+          <div class="bar-row"><span class="nm">no input delay</span><div class="bar-track"><div class="bar-fill d" style="width:1%"></div></div><span class="bar-n">1</span></div>
+          <div class="bar-row"><span class="nm">unconst. endpt</span><div class="bar-track"><div class="bar-fill c" style="width:0%"></div></div><span class="bar-n">0</span></div>
+          <div class="bar-row"><span class="nm">no clock</span><div class="bar-track"><div class="bar-fill c" style="width:0%"></div></div><span class="bar-n">0</span></div>
+        </div>
+        <p class="hist-cap">那 1 个是 <code>rst_n</code>。760 是 clk + AXI/APB 端口缺 driving cell，IO 路径因此偏乐观。内部 FF 时钟都在。</p>
+      </div>
+    </div>
+
+    <h3>pt.log 消息构成</h3>
+    <div class="panel">
+      <div class="bars">
+        <div class="bar-row"><span class="nm">UITE-217 SRAM dout</span><div class="bar-track"><div class="bar-fill a" style="width:100%"></div></div><span class="bar-n">512</span></div>
+        <div class="bar-row"><span class="nm">RC-009 drive-R</span><div class="bar-track"><div class="bar-fill b" style="width:20%"></div></div><span class="bar-n">104</span></div>
+        <div class="bar-row"><span class="nm">CMD-041 Tcl var</span><div class="bar-track"><div class="bar-fill d" style="width:5%"></div></div><span class="bar-n">25</span></div>
+        <div class="bar-row"><span class="nm">ENV-003 wireload</span><div class="bar-track"><div class="bar-fill e" style="width:1%"></div></div><span class="bar-n">4</span></div>
+        <div class="bar-row"><span class="nm">LNK-043 auto BB</span><div class="bar-track"><div class="bar-fill c" style="width:1%"></div></div><span class="bar-n">2</span></div>
+        <div class="bar-row"><span class="nm">PT-063 / SVR-4</span><div class="bar-track"><div class="bar-fill a" style="width:1%"></div></div><span class="bar-n">1+1</span></div>
+      </div>
+      <p class="hist-cap">512 = 256 bit × 2 way，预期。RC-009 是大尺寸 BUF/CKB 对高阻网，PT 已自动修正 drive-R。两条 Error 都不阻止 link / SDF。</p>
+    </div>
+
+    <div class="ok">读完这些图：setup 是 ALU→<code>cmd_reg_beat_data</code> 的 110 ps 缺口（P&amp;R 问题）；hold 是 10 ps 叠在 0.10 uncertainty 上；SPEF 有效；log 里没有「算错了」的致命错误。</div>
+
+    <h2 id="fix">这些违例怎么修</h2>
+    <p>PT 只分析，<strong>不要在 PT 里插缓冲</strong>。283 + 2222 看起来很多，其实是三类不同的东西，不能一把修。</p>
+
+    <h3>先把数字拆开</h3>
+    <table>
+      <thead><tr><th>桶</th><th>WNS / 条</th><th>本质</th><th>修不修</th></tr></thead>
+      <tbody>
+        <tr><td>TT setup</td><td>−0.11 / 283</td><td>一条 ALU 锥：<code>beat_old_reg_123_</code> → 原子 ALU/FP → <code>cmd_reg_beat_data</code>（230 条）。另 53 条 ROB <code>expect_seq</code>，WNS 约 −0.07。</td><td><strong>要修</strong>。最差 10 条起点相同，修这一锥就关掉大半。</td></tr>
+        <tr><td>FF hold</td><td>−0.01 / 2222</td><td>31 条真 −0.01，其余 0.00 微负。最短 4 级、数据 0.14，uncertainty 0.10 占掉要求 0.32 里的 0.10。</td><td><strong>SMOKE 接受</strong>。再插 delay 会把 setup 再打回去。</td></tr>
+        <tr><td>max_tran</td><td>−0.04 / ~9k pin</td><td>SDC <code>set_max_transition 0.08</code> 对 28HPC+ 偏紧。最差在 <code>m_wdata[111]</code> 0.12 vs 0.08。</td><td>和 clk 组 WNS 不是同一件事。先放宽到 0.15，或留给增量 <code>route_opt</code> 抬驱动。</td></tr>
+        <tr><td>FF setup −0.16</td><td>647 条</td><td>快角上看建立，不是签核角。</td><td>忽略。</td></tr>
+      </tbody>
+    </table>
+
+    <h3>不要做的</h3>
+    <ul>
+      <li>重跑 DC / place / <code>build_clock</code>。CTS 后 setup 已经 −0.00，缺口是 <code>route_opt</code> 真线 RC。</li>
+      <li>为 hold 再长树或全芯片插 delay（final_opto 已经从 −0.14 / 17k 收到 −0.01）。</li>
+      <li>在 PT 里 <code>insert_buffer</code> / 改网表。SDF 会和版图对不上。</li>
+      <li>先开 SS / SI / 真 SRAM。那些只会让 setup 更负。</li>
+    </ul>
+
+    <h3>建议顺序</h3>
+    <div class="flow">
+      <div><strong>1 接受 hold −0.01</strong> 有效周期已经扣了 0.10。拿掉 uncertainty 这条是 +0.09。SMOKE 不必为 10 ps 再加面积。</div>
+      <div><strong>2 ICC2 增量修 setup</strong> 含义见 <a href="14_route.html#incr">14 增量 route_opt</a>：打开已经 routed 的块，另拷库，再跑一刀 <code>route_opt</code>（size / 重布），不做 CTS / 布时钟 / <code>final_opto</code>。目标把 ALU 锥从 2.33 收到 ≤2.22。不能重跑 <code>run_route.sh</code>（它会删掉 routed 库）。</div>
+      <div><strong>3 仍差 &gt;50 ps 再动 RTL</strong> <code>llc_bank</code> 里 <code>cur.atomic ? alu_new : cur.wdata</code> 同一拍写进 master <code>cmd_reg</code>。74 级原子 ALU/FP 是结构问题。把 <code>alu_new</code> 寄存一拍（原子写多 1 cycle）才能稳定过 2.00 ns。</div>
+      <div><strong>4 SMOKE 也可以放宽周期</strong> 2.00 → 2.20 ns（约 455 MHz）立刻关掉 −0.11，用来先跑门级仿真。签核频率另定。</div>
+    </div>
+    <p>第 2 步增量 <code>route_opt</code> 大概能收回几十 ps（size-up + 重布 ALU 到 master 的长线），不保证清零：DC 零线载时这条已经贴边 0.00。第 3 步才是真正关 110 ps 的办法。流程解释在 <a href="14_route.html#incr">14 增量 route_opt</a>；宏版实跑 <a href="21_incr_route_tsram.html">21</a>。</p>
+    <p>ROB <code>expect_seq</code> 那 53 条等 ALU 锥收完再看；多数会跟着变好，剩下用同一套 size/route，不必单独改 ROB RTL。</p>
+
+    <h2 id="sdf">SDF 怎么用</h2>
+    <pre><code>// 门级仿真（示意，TB 另接）
+$sdf_annotate("syn/pt/netlist/llc_top.pt.tt.sdf", llc_top);</code></pre>
+    <ul>
+      <li>功能/setup 相关后仿：<code>llc_top.pt.tt.sdf</code></li>
+      <li>查 hold 竞争：<code>llc_top.pt.ff.sdf</code></li>
+      <li>网表必须是 <code>llc_top.routed.v</code>（或同一份），不能混 DC mapped.v</li>
+    </ul>
+
+    <h2 id="limit">这次仍不是签核</h2>
+    <ul>
+      <li>无 SS 角、无 AOCV、无 SI、无 StarRC（RC 是 ICC2 TLU+）。</li>
+      <li>SRAM 空壳，dout 只有 1.4 ns max_delay，没有宏内部时序。</li>
+      <li>无 PG，IR/EM 不在 PT 范围。</li>
+      <li>ICC2 还剩 3157 DRC，寄生本身不是干净签核抽取。</li>
+    </ul>
+    <div class="ok">目的：得到「带互连的」STA 和能给 VCS 用的 SDF。数字和 ICC2 同量级即可；要贴边 setup 仍回 ICC2 增量 <code>route_opt</code>，不要在 PT 里插缓冲。</div>
+    <div class="pager" id="pager"></div>
+  </main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

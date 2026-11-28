@@ -1,0 +1,1347 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>22 后仿 IO delay 抽取 · LLC RTL</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">LLC RTL</div>
+    <h1>Last Level Cache</h1>
+    <div class="tag">AXI5 · PIPT · Sectored</div>
+    <nav id="nav"></nav>
+  </aside>
+  <main>
+    <div class="crumb">文档 / 验证</div>
+    <h1 class="page">22 后仿 IO delay 抽取</h1>
+    <p class="lead">统一 0.6 ns 的 delay cell 对齐的是 SDC 里拍脑袋的 <code>set_input_delay</code>，不是布线后每根线的真实到达。从 TT SDF 按 <strong>bit</strong> 抽「端口 → 第一级寄存器 D」的最小延迟，再加 1 个时间精度（1 ps），写进 TB。数据通道 <code>s_wdata[255:0]</code> 每一 bit 路径都不同。</p>
+    <div class="jump">
+      <a href="#why">为什么不沿用 0.6 ns</a>
+      <a href="#what">抽哪些量</a>
+      <a href="#gates">门级例子</a>
+      <a href="#wdata">wdata 典型 bit</a>
+      <a href="#special">特殊 bit</a>
+      <a href="#script">抽取脚本</a>
+      <a href="#script-graph">有向图怎么走</a>
+      <a href="#out1ps">输出为何 1 ps</a>
+      <a href="#align">为什么要对齐</a>
+      <a href="#case">案例 · BVALID 早于 WVALID</a>
+      <a href="#formula">植入公式</a>
+      <a href="#run">怎么抽 / 怎么跑</a>
+    </div>
+
+    <h2 id="why">为什么要按 bit 抽</h2>
+    <p>SDC 对每个端口写的都是同一句 <code>set_input_delay 0.6</code>（2.00 ns 周期的 30%）。那是给 STA 的预算，不是芯片里的线。256b <code>s_wdata</code> 从 pad 走到第一拍寄存器，中间有 qualify AND、扇区 MUX、CTS 缓冲，每一 bit 的 INTERCONNECT 和 IOPATH 都不一样。VIP 在时钟沿改数；TB 延迟必须让变化出现在 DUT 时钟沿之后，又不要再垫 0.6 ns 那么肥，把 setup 窗口吃掉。</p>
+    <p>DUT 内部的线延 / 门延 <strong>已经</strong> 由 <code>$sdf_annotate</code> 贴在网表上。Delay cell 只模拟 <em>芯片外</em> 的那一截，避免 VIP 和 DUT 0-delay 环、避免输入 hold 把 Q 打成 X。</p>
+
+    <h2 id="what">从 SDF 里抽什么、不抽什么</h2>
+    <p>脚本只认 SDF 里这几类关键字（见 <a href="#script">抽取脚本</a>）。下面这张表是规则；再往下用 <strong>incr 网表 + TT SDF 原文</strong> 把门画出来，弧上的数都是 <code>llc_top.pt.tt.sdf</code> 的 min。</p>
+    <table>
+      <thead><tr><th>量</th><th>SDF 关键字</th><th>进 delay cell？</th></tr></thead>
+      <tbody>
+        <tr><td>端口 → 第一级门的线</td><td><code>(INTERCONNECT s_wdata[0] u_slv/…/A2 (0.000::0.000) …)</code></td><td>要。寄存器前第一段。</td></tr>
+        <tr><td>组合门 A→Z</td><td><code>(IOPATH A2 Z …)</code>；有 <code>COND</code> 时取各条件 <strong>min</strong></td><td>要。qualify / MUX 都在第一拍 D 之前。</td></tr>
+        <tr><td>门输出 → 下一门 / D</td><td>下一条 <code>INTERCONNECT</code></td><td>要。走到 D 为止。</td></tr>
+        <tr><td>第一拍 FF 的 HOLD</td><td><code>(HOLD (negedge D) (posedge CP) (0.023::0.024))</code></td><td>要考虑。决定外部还垫多少才过 hold。</td></tr>
+        <tr><td>该 FF 的 CP 时钟到达</td><td>clk 沿 <code>CK*</code> / <code>ZCTS*</code> 走到 CP 的 INTERCONNECT + IOPATH</td><td>要考虑。晚时钟 + 快数据才是 hold 最坏。</td></tr>
+        <tr><td>FF 的 CP→Q</td><td><code>(IOPATH (posedge CP) Q …)</code></td><td><strong>不算进输入 delay cell</strong>。下一拍启动，SDF 已贴在 DUT。</td></tr>
+        <tr><td>D 之后的下游</td><td>例如 <code>req0_reg_wdata__0_/Q</code> 再进 U388</td><td>不算。已经过了接口寄存器。</td></tr>
+        <tr><td>SRAM 宏</td><td>SDF 没有 TS1N28 <code>CELLTYPE</code></td><td>与 IO 抽取无关；宏延迟用 foundry Verilog <code>specify</code>。</td></tr>
+      </tbody>
+    </table>
+    <p>输入走 <strong>最小</strong> 到达（hold 看快数据）。时钟走 <strong>最大</strong> 到达（hold 看晚时钟）。输出从 Q 反推到 port 的路径已经在 DUT SDF 里；TB 只垫 1 ps 拆 0-delay 环。</p>
+    <div class="note">Dijkstra 停在<strong>延迟最小</strong>的那颗捕获 FF 的 D，不一定是 RTL 里「语义上的接口寄存器」。例如 <code>s_wstrb[0]</code> 的最短路落到 bank rfifo 的 <code>mem_reg</code>，而不是 split 的 <code>req*_reg_wstrb</code>。Hold 真正怕的就是这条最快路。</div>
+
+    <h3 id="gates">例子怎么读图</h3>
+    <p>橙色数字 = 算进 Tpin2d 的弧。灰色带叉 = 明确不进 delay cell。侧脚（qualify / 保持回环）画出来但不加延迟：hold 分析只加「这个 bit 自己走进去的那只脚」。</p>
+    <p>单元名、引脚、延迟全部来自 <code>syn/tsram/icc/netlist/llc_top.incr.v</code> 和 <code>syn/tsram/pt/netlist_incr/llc_top.pt.tt.sdf</code>（OVI 3.0，TIMESCALE 1ns，PROGRAM PrimeTime，VENDOR <code>tcbn28hpcplusbwp7t40p140tt0p9v25c</code>）。</p>
+
+    <h2 id="wdata">wdata：几类典型 bit</h2>
+    <p>256b 并不是同一条锥。网表里 164 bit 进 <code>req0_reg_wdata</code>，92 bit 进 <code>req1</code>；192 颗 <code>DFCNQD1</code>、64 颗驱动更大的 <code>DFCNQD2</code>。第一跳有 CKAND qualify、INR2（A AND NOT B）、以及 route_opt 插的 <code>BUFFD0</code>。Tpin2d 从 <strong>0.085</strong>（bit 100）到 <strong>0.285</strong>（bit 73），植入后 110 个不同的 T_tb。</p>
+    <table>
+      <thead><tr><th>bit</th><th>类型</th><th>第一跳网表</th><th>终点 FF</th><th>Tpin2d</th><th>T_tb</th></tr></thead>
+      <tbody>
+        <tr><td><code>[0]</code></td><td>qualify AND + 保持 MUX → req0</td><td><code>CKAN2D2 … A2(s_wdata[0])</code></td><td><code>req0_reg_wdata__0_</code> DFCNQD1</td><td>0.099</td><td>0.100</td></tr>
+        <tr><td><code>[127]</code></td><td>同构，线稍长、AND 稍慢</td><td><code>CKAN2 … A2</code></td><td><code>req0_reg_wdata__127_</code></td><td>0.116</td><td>0.117</td></tr>
+        <tr><td><code>[255]</code></td><td>INR2 + HFSBUF → req1，FF 换成 D2</td><td><code>INR2D1 … A1(s_wdata[255])</code></td><td><code>req1_reg_wdata__255_</code> DFCNQD2</td><td>0.132</td><td>0.133</td></tr>
+        <tr><td><code>[100]</code></td><td>最快：INR2 直进 req1，几乎没缓冲</td><td><code>INR2D1 U3129 A1</code></td><td><code>req1_reg_wdata__100_</code></td><td><strong>0.085</strong></td><td>0.086</td></tr>
+        <tr><td><code>[73]</code></td><td>最慢：端口上先插了 BUFFD0</td><td><code>BUFFD0 ropt_mt_inst_58714</code></td><td><code>req0_reg_wdata__73_</code></td><td><strong>0.285</strong></td><td>0.286</td></tr>
+      </tbody>
+    </table>
+
+    <h3 id="wdata0">bit 0 · CKAND qualify + MUX 保持</h3>
+    <p>RTL：<code>w_req.wdata</code> 被 <code>w_active &amp;&amp; s_wvalid</code> qualify，再进 split 的 req0/req1 寄存器。网表把 qualify 收成时钟 AND，把「新拍 / 保持」收成 MUX2。</p>
+    <pre><code>CKAN2D2BWP7T40P140 u_slv/ctmTdsLR_1_34848 (
+    .A1(tmp_net5763),      // HFSNET qualify 的反相，不在这条 min 路上
+    .A2(s_wdata[0]),
+    .Z (req_o[56]));
+
+MUX2D0BWP7T40P140 u_split/U2117 ( .I1 ← CKAND.Z, .Z → req0_reg_wdata__0_/D );
+DFCNQD1BWP7T40P140 u_split/req0_reg_wdata__0_ ( .D, .CP, .Q );</code></pre>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 340" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="s_wdata0 门级电路与延时">
+        <rect width="1040" height="340" fill="#fffcf6"/>
+        <defs>
+          <marker id="g1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#1c1915"/></marker>
+        </defs>
+        <text x="16" y="22" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">s_wdata[0] · 算进 Tpin2d 的弧（橙）· 不算的弧（灰叉）</text>
+
+        <rect x="16" y="48" width="110" height="56" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="71" y="72" text-anchor="middle" font-size="12" font-weight="700" font-family="Consolas, monospace">s_wdata[0]</text>
+        <text x="71" y="90" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">顶层端口</text>
+
+        <text x="158" y="64" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">0.000</text>
+        <path d="M126 76 H200" stroke="#1c1915" stroke-width="1.6" marker-end="url(#g1)"/>
+
+        <rect x="200" y="40" width="200" height="120" rx="8" fill="#fffdf8" stroke="#8a6a3a"/>
+        <text x="300" y="62" text-anchor="middle" font-size="12" font-weight="700" font-family="Consolas, monospace">CKAN2D2</text>
+        <text x="300" y="80" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">ctmTdsLR_1_34848</text>
+        <text x="220" y="108" font-size="11" font-family="Consolas, monospace">A2</text>
+        <text x="220" y="128" font-size="11" fill="#8a8173" font-family="Consolas, monospace">A1 qualify</text>
+        <text x="360" y="108" font-size="11" font-family="Consolas, monospace">Z</text>
+        <text x="300" y="148" text-anchor="middle" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">IOPATH A2→Z 0.058</text>
+
+        <text x="430" y="64" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">0.001</text>
+        <path d="M400 76 H500" stroke="#1c1915" stroke-width="1.6" marker-end="url(#g1)"/>
+
+        <rect x="500" y="40" width="200" height="120" rx="8" fill="#fffdf8" stroke="#8a6a3a"/>
+        <text x="600" y="62" text-anchor="middle" font-size="12" font-weight="700" font-family="Consolas, monospace">MUX2D0</text>
+        <text x="600" y="80" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">u_split/U2117</text>
+        <text x="520" y="108" font-size="11" font-family="Consolas, monospace">I1 新数据</text>
+        <text x="520" y="128" font-size="11" fill="#8a8173" font-family="Consolas, monospace">I0 保持回环</text>
+        <text x="660" y="108" font-size="11" font-family="Consolas, monospace">Z</text>
+        <text x="600" y="148" text-anchor="middle" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">IOPATH I1→Z 0.040</text>
+
+        <text x="728" y="64" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">0.000</text>
+        <path d="M700 76 H780" stroke="#1c1915" stroke-width="1.6" marker-end="url(#g1)"/>
+
+        <rect x="780" y="40" width="240" height="160" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="900" y="64" text-anchor="middle" font-size="12" font-weight="700" font-family="Consolas, monospace">DFCNQD1</text>
+        <text x="900" y="82" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">req0_reg_wdata__0_</text>
+        <text x="800" y="112" font-size="11" font-family="Consolas, monospace">D ← 停在这里</text>
+        <text x="800" y="132" font-size="11" font-family="Consolas, monospace">CP  CTS 反相器</text>
+        <text x="800" y="152" font-size="11" font-family="Consolas, monospace">HOLD negedge D 0.023</text>
+        <text x="800" y="176" font-size="11" fill="#8a8173" font-family="Consolas, monospace">CP→Q 0.078 ✕ 不算</text>
+        <line x1="796" y1="170" x2="1004" y2="170" stroke="#8a8173" stroke-width="1"/>
+
+        <text x="16" y="200" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">A1 / I0 画出来是为了对照网表，min 路不加它们的 IOPATH。脚本从端口只顺着 A2→Z→I1→Z→D。</text>
+        <text x="16" y="228" font-size="13" font-weight="700" font-family="Consolas, monospace">Tpin2d = 0+0.058+0.001+0.040+0 = 0.099 ns</text>
+        <text x="16" y="252" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">这颗 FF 的 CP 来自 ZCTSINV_…/ZN，层次名对不齐，Tclk 缺省 → T_tb = 0.099+0.001 = 0.100 ns。CP→Q 留给 DUT 上的 SDF。</text>
+        <text x="16" y="292" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">SDF：(INTERCONNECT s_wdata[0] u_slv/ctmTdsLR_1_34848/A2 (0.000::0.000))；(IOPATH A2 Z (0.058::0.058) (0.064::0.064)) 取 min 0.058。</text>
+        <text x="16" y="316" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">MUX 的 COND I0==0 &amp;&amp; S==1 (IOPATH I1 Z (0.040::0.041))：多条 COND 塌成该弧的最小 0.040。</text>
+      </svg>
+      <p class="cap">bit 127 同构：端口线 0.003、CKAND 0.069、MUX 0.044，Tpin2d=0.116。只是同一条锥换了一组实例号。</p>
+    </div>
+
+    <h3 id="wdata255">bit 255 · INR2 + 缓冲，落到 req1</h3>
+    <p>第一跳就不是 CKAND：<code>INR2D1 U3285 (.A1(s_wdata[255]), .B1(ropt_net_26960), .ZN(req_o[311]))</code>。再过 <code>HFSBUF_43_6086</code>、另一只 MUX <code>U1299</code>，进 <strong>req1</strong> 的 DFCNQD2。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 280" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="s_wdata255 门级电路">
+        <rect width="1040" height="280" fill="#fffcf6"/>
+        <defs>
+          <marker id="g2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#1c1915"/></marker>
+        </defs>
+        <text x="16" y="22" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">s_wdata[255] · 和 bit 0 不是同一条锥</text>
+        <rect x="12" y="44" width="96" height="48" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="60" y="74" text-anchor="middle" font-size="11" font-weight="700" font-family="Consolas, monospace">[255]</text>
+        <text x="118" y="58" font-size="10" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">0.004</text>
+        <path d="M108 68 H156" stroke="#1c1915" stroke-width="1.5" marker-end="url(#g2)"/>
+        <rect x="156" y="40" width="150" height="100" rx="8" fill="#fffdf8" stroke="#8a6a3a"/>
+        <text x="231" y="62" text-anchor="middle" font-size="12" font-weight="700" font-family="Consolas, monospace">INR2D1</text>
+        <text x="231" y="80" text-anchor="middle" font-size="10" fill="#5c564c" font-family="Consolas, monospace">u_slv/U3285</text>
+        <text x="168" y="104" font-size="11" font-family="Consolas, monospace">A1  本 bit</text>
+        <text x="168" y="122" font-size="10" fill="#8a8173" font-family="Consolas, monospace">B1  另一路 ✕</text>
+        <text x="231" y="132" text-anchor="middle" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">A1→ZN 0.041</text>
+        <text x="318" y="58" font-size="10" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">0</text>
+        <path d="M306 68 H348" stroke="#1c1915" stroke-width="1.5" marker-end="url(#g2)"/>
+        <rect x="348" y="40" width="150" height="100" rx="8" fill="#fffdf8" stroke="#8a6a3a"/>
+        <text x="423" y="62" text-anchor="middle" font-size="12" font-weight="700" font-family="Consolas, monospace">HFSBUF</text>
+        <text x="423" y="80" text-anchor="middle" font-size="10" fill="#5c564c" font-family="Consolas, monospace">HFSBUF_43_6086</text>
+        <text x="423" y="112" text-anchor="middle" font-size="11" font-family="Consolas, monospace">I → Z</text>
+        <text x="423" y="132" text-anchor="middle" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">0.042</text>
+        <text x="510" y="58" font-size="10" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">0.001</text>
+        <path d="M498 68 H540" stroke="#1c1915" stroke-width="1.5" marker-end="url(#g2)"/>
+        <rect x="540" y="40" width="150" height="100" rx="8" fill="#fffdf8" stroke="#8a6a3a"/>
+        <text x="615" y="62" text-anchor="middle" font-size="12" font-weight="700" font-family="Consolas, monospace">MUX2D0</text>
+        <text x="615" y="80" text-anchor="middle" font-size="10" fill="#5c564c" font-family="Consolas, monospace">u_split/U1299</text>
+        <text x="615" y="112" text-anchor="middle" font-size="11" font-family="Consolas, monospace">I1 → Z</text>
+        <text x="615" y="132" text-anchor="middle" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">0.044</text>
+        <text x="702" y="58" font-size="10" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">0</text>
+        <path d="M690 68 H732" stroke="#1c1915" stroke-width="1.5" marker-end="url(#g2)"/>
+        <rect x="732" y="40" width="288" height="100" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="876" y="68" text-anchor="middle" font-size="12" font-weight="700" font-family="Consolas, monospace">DFCNQD2 · req1</text>
+        <text x="876" y="90" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">req1_reg_wdata__255_/D</text>
+        <text x="876" y="114" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">CP→Q ✕  · HOLD 0.023 要考虑</text>
+        <text x="16" y="172" font-size="13" font-weight="700" font-family="Consolas, monospace">Tpin2d = 0.004+0.041+0+0.042+0.001+0.044+0 = 0.132 ns → T_tb = 0.133</text>
+        <text x="16" y="200" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">相对 bit 0：端口线从 0 变成 4 ps，AND 换成 INR2，多一级 HFSBUF，MUX 慢 4 ps，扇区从 req0 换到 req1，FF 从 D1 换成 D2。</text>
+        <text x="16" y="228" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">bit 100 同样是 INR2D1 U3129 A1 进 req1，但后面缓冲少，Tpin2d 只有 0.085——256b 里最快。</text>
+        <text x="16" y="256" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">bit 73 第一跳是 route_opt 的 BUFFD0 ropt_mt_inst_58714 (.I(s_wdata[73]))，整条锥最慢，Tpin2d 0.285。再写一个 0.6 ns 就是把这两根线当成同一根。</text>
+      </svg>
+      <p class="cap">同一条总线、五种拓扑。脚本不认「wdata 应该进 split 寄存器」这种 RTL 语义，只认 SDF 图上最短的 D。</p>
+    </div>
+
+    <h2 id="special">其它信号里比较特殊的 bit</h2>
+    <table>
+      <thead><tr><th>端口</th><th>为什么特殊</th><th>终点</th><th>Tpin2d</th><th>Tclk / Thold</th><th>T_tb</th></tr></thead>
+      <tbody>
+        <tr><td><code>s_wstrb[0]</code></td><td>最短路不是 split 的 wstrb 寄存器，而是 bank rfifo 的 <code>mem_reg</code></td><td><code>g_bank_0__u_rfifo/mem_reg_1__24_/D</code> DFQD1</td><td>0.230</td><td>— / 0.003</td><td>0.231</td></tr>
+        <tr><td><code>s_wstrb[6]</code></td><td>少数「Tclk 反推成功」：内部已经比晚时钟慢，residue 为负</td><td><code>mem_reg_1__30_/D</code></td><td>0.297</td><td>0.227 / 0.012</td><td><strong>0.001</strong></td></tr>
+        <tr><td><code>s_wstrb[23]</code></td><td>W+B 组最慢 bit，握手对齐的 0.400 从它来</td><td><code>mem_reg_1__47_/D</code></td><td>0.399</td><td>— / 0.014</td><td>0.400</td></tr>
+        <tr><td><code>s_wvalid</code></td><td>控制锥扇进 addr FF，再被握手规则抬到 0.400</td><td><code>req0_reg_addr__21_/D</code></td><td>0.165</td><td>—</td><td>抽 0.166 → 对齐 0.400</td></tr>
+        <tr><td><code>s_bready</code></td><td>入向，终点就是 BVALID 那颗 FF 的 D</td><td><code>u_slv/b_v_reg/D</code></td><td>0.031</td><td>— / 0.019</td><td>抽 0.032 → 对齐 0.400</td></tr>
+        <tr><td><code>s_awready</code>（出）</td><td>反推 Q→AO→CKBD→端口；TB 不把这段再加一遍</td><td><code>u_aw_f/count_reg_2_/Q</code></td><td>Q→port 0.100</td><td>SDF 内已有</td><td>抽 0.001 → AW 对齐 0.316</td></tr>
+        <tr><td><code>prdata[0]</code>（出）</td><td>CSR 寄存输出，最短：Q→BUF→port</td><td><code>u_csr/prdata_reg_0_/Q</code></td><td>0.047</td><td>—</td><td>0.001</td></tr>
+        <tr><td><code>m_rdata[0]</code></td><td>后端 master 收 DDR 读数据，进 <code>cap_reg</code></td><td><code>u_mst/cap_reg_768_/D</code></td><td>0.097</td><td>— / 0.025</td><td>0.098</td></tr>
+        <tr><td><code>psel</code></td><td>和 penable、~pwrite 进同一颗 AN3，最短 D 落在 prdata 寄存器</td><td><code>u_csr/prdata_reg_20_/D</code> DFCNQD2</td><td>0.097</td><td>—</td><td>抽 0.098 → APB 对齐 0.220</td></tr>
+      </tbody>
+    </table>
+
+    <h3>wstrb[0] · 最短 hold 路穿过 rfifo</h3>
+    <p>网表第一跳：<code>INR2OPTPAD1 u_slv/U2995 (.A1(s_wstrb[0]), .B1(HFSNET_1200), .ZN(req_o[24]))</code>。之后脚本继续走 SDF 图，没有在 split 的 wstrb FF 停下，因为还有一条组合路更快地打到 bank 0 rfifo 的 <code>mem_reg</code>（<code>DFQD1</code>，无异步清零）。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="s_wstrb0 最短路门级">
+        <rect width="1040" height="300" fill="#fffcf6"/>
+        <defs>
+          <marker id="g3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#1c1915"/></marker>
+        </defs>
+        <text x="16" y="22" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">s_wstrb[0] min 路 · 六级组合才到 D · 不是 RTL 接口寄存器</text>
+        <rect x="10" y="40" width="88" height="70" rx="6" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="54" y="70" text-anchor="middle" font-size="11" font-weight="700" font-family="Consolas, monospace">wstrb[0]</text>
+        <text x="54" y="88" text-anchor="middle" font-size="10" fill="#b5471a" font-family="Consolas, monospace">IC 0</text>
+        <rect x="112" y="40" width="130" height="70" rx="6" fill="#fffdf8" stroke="#8a6a3a"/>
+        <text x="177" y="62" text-anchor="middle" font-size="11" font-weight="700" font-family="Consolas, monospace">INR2OPTPAD</text>
+        <text x="177" y="78" text-anchor="middle" font-size="10" fill="#5c564c" font-family="Consolas, monospace">U2995 A1→ZN</text>
+        <text x="177" y="96" text-anchor="middle" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">0.057</text>
+        <rect x="256" y="40" width="120" height="70" rx="6" fill="#fffdf8" stroke="#8a6a3a"/>
+        <text x="316" y="66" text-anchor="middle" font-size="11" font-weight="700" font-family="Consolas, monospace">HFSBUF</text>
+        <text x="316" y="84" text-anchor="middle" font-size="10" fill="#5c564c">2_3073 I→Z</text>
+        <text x="316" y="100" text-anchor="middle" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">0.043</text>
+        <rect x="390" y="40" width="130" height="70" rx="6" fill="#fffdf8" stroke="#8a6a3a"/>
+        <text x="455" y="62" text-anchor="middle" font-size="11" font-weight="700" font-family="Consolas, monospace">ctmTdsLR</text>
+        <text x="455" y="78" text-anchor="middle" font-size="10" fill="#5c564c">_2_34340 A2→ZN</text>
+        <text x="455" y="96" text-anchor="middle" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">0.022</text>
+        <rect x="534" y="40" width="130" height="70" rx="6" fill="#fffdf8" stroke="#8a6a3a"/>
+        <text x="599" y="62" text-anchor="middle" font-size="11" font-weight="700" font-family="Consolas, monospace">ctmTdsLR</text>
+        <text x="599" y="78" text-anchor="middle" font-size="10" fill="#5c564c">_1_34339 A1→ZN</text>
+        <text x="599" y="96" text-anchor="middle" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">0.037</text>
+        <rect x="678" y="40" width="120" height="70" rx="6" fill="#fffdf8" stroke="#8a6a3a"/>
+        <text x="738" y="62" text-anchor="middle" font-size="11" font-weight="700" font-family="Consolas, monospace">rfifo U3339</text>
+        <text x="738" y="80" text-anchor="middle" font-size="10" fill="#5c564c">I→ZN</text>
+        <text x="738" y="98" text-anchor="middle" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">0.045</text>
+        <rect x="812" y="40" width="100" height="70" rx="6" fill="#fffdf8" stroke="#8a6a3a"/>
+        <text x="862" y="66" text-anchor="middle" font-size="11" font-weight="700" font-family="Consolas, monospace">U810</text>
+        <text x="862" y="84" text-anchor="middle" font-size="10" fill="#5c564c">A2→ZN</text>
+        <text x="862" y="100" text-anchor="middle" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">0.025</text>
+        <rect x="926" y="40" width="104" height="70" rx="6" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="978" y="66" text-anchor="middle" font-size="11" font-weight="700" font-family="Consolas, monospace">mem_reg</text>
+        <text x="978" y="84" text-anchor="middle" font-size="10" fill="#5c564c">1__24_/D</text>
+        <text x="978" y="100" text-anchor="middle" font-size="10" fill="#8a8173">DFQD1</text>
+        <path d="M98 75 H112" stroke="#1c1915" stroke-width="1.2" marker-end="url(#g3)"/>
+        <path d="M242 75 H256" stroke="#1c1915" stroke-width="1.2" marker-end="url(#g3)"/>
+        <path d="M376 75 H390" stroke="#1c1915" stroke-width="1.2" marker-end="url(#g3)"/>
+        <path d="M520 75 H534" stroke="#1c1915" stroke-width="1.2" marker-end="url(#g3)"/>
+        <path d="M664 75 H678" stroke="#1c1915" stroke-width="1.2" marker-end="url(#g3)"/>
+        <path d="M798 75 H812" stroke="#1c1915" stroke-width="1.2" marker-end="url(#g3)"/>
+        <path d="M912 75 H926" stroke="#1c1915" stroke-width="1.2" marker-end="url(#g3)"/>
+        <text x="16" y="140" font-size="13" font-weight="700" font-family="Consolas, monospace">Tpin2d = 0.057+0.043+0.001+0.022+0.037+0.045+0.025 = 0.230 ns → T_tb = 0.231</text>
+        <text x="16" y="168" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">中间几段 INTERCONNECT 多数是 0，跨 split 那一跳 0.001。脚本在 mem_reg_1__24_/D 停下：这颗实例的 SDF 里有 HOLD/SETUP，被认成时序单元，不再走 IOPATH。</text>
+        <text x="16" y="196" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">s_wstrb[6] 同样落到 rfifo mem_reg，但时钟树反推到了这颗 CP：Tclk_max=0.227，Thold=0.012，Tpin2d=0.297。</text>
+        <text x="16" y="222" font-size="13" font-family="Consolas, monospace">residue = 0.227+0.012−0.297 = −0.058 → T_tb = max(0, residue)+0.001 = 0.001 ns</text>
+        <text x="16" y="250" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">这就是「内部已经比晚时钟慢、不要再把 Tpin2d 垫进 TB」的真实例子。792 个输入里只有 13 个反推到了 Tclk；其余（含全部 wdata）走 Tpin2d+1 ps。</text>
+        <text x="16" y="278" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">s_wstrb[23] Tpin2d=0.399，缺 Tclk，植入 0.400。W/B 握手对齐取组内 max，0.400 就是它贡献的。</text>
+      </svg>
+      <p class="cap">DATA_BUSES 含 wstrb，所以这 32 个数保持 per-bit，不会被抬成同一个 0.400。握手线才抬。</p>
+    </div>
+
+    <h3>s_wvalid（入向控制）和 prdata / awready（出向）</h3>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 420" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="wvalid 与输出反向路径">
+        <rect width="1040" height="420" fill="#fffcf6"/>
+        <defs>
+          <marker id="g4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#1c1915"/></marker>
+        </defs>
+        <text x="16" y="22" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">上：输入控制锥（顺走） · 下：输出从端口反推到 Q（反走，但不植入这段延迟）</text>
+
+        <text x="16" y="48" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">s_wvalid → req0_reg_addr__21_/D</text>
+        <rect x="12" y="58" width="90" height="64" rx="6" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="57" y="86" text-anchor="middle" font-size="11" font-weight="700" font-family="Consolas, monospace">wvalid</text>
+        <text x="57" y="104" text-anchor="middle" font-size="10" fill="#b5471a" font-family="Consolas, monospace">IC 0</text>
+        <rect x="116" y="58" width="110" height="64" rx="6" fill="#fffdf8" stroke="#8a6a3a"/>
+        <text x="171" y="80" text-anchor="middle" font-size="11" font-weight="700" font-family="Consolas, monospace">BUFFD8</text>
+        <text x="171" y="96" text-anchor="middle" font-size="10">ropt_mt_58150</text>
+        <text x="171" y="112" text-anchor="middle" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">I→Z 0.036</text>
+        <rect x="240" y="58" width="100" height="64" rx="6" fill="#fffdf8" stroke="#8a6a3a"/>
+        <text x="290" y="82" text-anchor="middle" font-size="11" font-weight="700" font-family="Consolas, monospace">HFSINV</text>
+        <text x="290" y="104" text-anchor="middle" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">0.009</text>
+        <rect x="354" y="58" width="90" height="64" rx="6" fill="#fffdf8" stroke="#8a6a3a"/>
+        <text x="399" y="82" text-anchor="middle" font-size="11" font-weight="700" font-family="Consolas, monospace">U282</text>
+        <text x="399" y="104" text-anchor="middle" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">C→Z 0.028</text>
+        <rect x="458" y="58" width="100" height="64" rx="6" fill="#fffdf8" stroke="#8a6a3a"/>
+        <text x="508" y="82" text-anchor="middle" font-size="11" font-weight="700" font-family="Consolas, monospace">HFSINV</text>
+        <text x="508" y="104" text-anchor="middle" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">0.022</text>
+        <rect x="572" y="58" width="100" height="64" rx="6" fill="#fffdf8" stroke="#8a6a3a"/>
+        <text x="622" y="80" text-anchor="middle" font-size="11" font-weight="700" font-family="Consolas, monospace">U3296</text>
+        <text x="622" y="104" text-anchor="middle" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">A2→ZN 0.034</text>
+        <rect x="686" y="58" width="110" height="64" rx="6" fill="#fffdf8" stroke="#8a6a3a"/>
+        <text x="741" y="80" text-anchor="middle" font-size="11" font-weight="700" font-family="Consolas, monospace">U1992</text>
+        <text x="741" y="104" text-anchor="middle" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">A2→Z 0.034</text>
+        <rect x="810" y="58" width="214" height="64" rx="6" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="917" y="82" text-anchor="middle" font-size="12" font-weight="700" font-family="Consolas, monospace">req0_reg_addr__21_/D</text>
+        <text x="917" y="104" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">Tpin2d 0.165 → 抽 0.166 → 握手 0.400</text>
+        <text x="16" y="142" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">网表：BUFFD8 ropt_mt_inst_58150 (.I(s_wvalid), .Z(ropt_net_26933))。控制位会扇进很多 FF，脚本仍只收最短的那颗 D。</text>
+
+        <line x1="16" y1="160" x2="1024" y2="160" stroke="#ddd4c4"/>
+        <text x="16" y="184" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">prdata[0] 端口 ← 反推 Q（橙色是 SDF 里已有的，TB 不再加）</text>
+        <rect x="12" y="198" width="120" height="70" rx="6" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="72" y="228" text-anchor="middle" font-size="12" font-weight="700" font-family="Consolas, monospace">prdata[0]</text>
+        <text x="72" y="248" text-anchor="middle" font-size="10" fill="#8a8173">monitor 看见的</text>
+        <text x="148" y="218" font-size="11" fill="#8a8173" font-family="Consolas, monospace">0.023 ✕</text>
+        <path d="M250 233 H132" stroke="#8a8173" stroke-width="1.5" marker-end="url(#g4)"/>
+        <rect x="250" y="198" width="200" height="70" rx="6" fill="#efe8d8" stroke="#8a8173"/>
+        <text x="350" y="226" text-anchor="middle" font-size="12" font-weight="700" font-family="Consolas, monospace">BUFFD16</text>
+        <text x="350" y="246" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">HFSBUF_34_4391 I→Z 0.024 ✕</text>
+        <text x="468" y="218" font-size="11" fill="#8a8173" font-family="Consolas, monospace">0 ✕</text>
+        <path d="M640 233 H450" stroke="#8a8173" stroke-width="1.5" marker-end="url(#g4)"/>
+        <rect x="640" y="198" width="280" height="70" rx="6" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="780" y="226" text-anchor="middle" font-size="12" font-weight="700" font-family="Consolas, monospace">prdata_reg_0_/Q</text>
+        <text x="780" y="248" text-anchor="middle" font-size="11" fill="#8a8173">CP→Q 已在 SDF · TB 只垫 1 ps</text>
+        <text x="16" y="292" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">Q→port = 0.023+0.024 = 0.047 ns。若再写进 delay cell 就是 double-count，VIP 会看见 ready/rdata 莫名其妙地晚一截。</text>
+        <text x="16" y="316" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">s_awready 同理：count_reg_2_/Q → u_aw_f/U4 A3→Z 0.046 → CKBD12 HFSBUF_187_7235 I→Z 0.033 → 端口线 0.021，合计 0.100 ns，TB 仍 1 ps，然后 AW 通道对齐到 0.316。</text>
+        <text x="16" y="344" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">m_rdata[0] 是输入：BUFF 0.050 → INV 0.029 → U6029 A2→ZN 0.018 进 u_mst/cap_reg_768_/D，Tpin2d=0.097，T_tb=0.098。后端 DDR 读数据捕获，和前端 wdata 不是同一套单元。</text>
+        <text x="16" y="372" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">psel 网表 AN3D1 u_csr/U32 (.A1(psel), .A2(penable), .A3(~pwrite))，A1→Z 0.065 再过一级 0.031 进 prdata_reg_20_/D。APB 握手随后对齐到 0.220 ns。</text>
+        <text x="16" y="400" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">SRAM 宏：SDF 里没有 CELLTYPE "TS1N28…"。走到宏之前的标准单元弧会抽；宏内部 CLK→Q 用 foundry Verilog 的 specify，不进这张 IO 表。</text>
+      </svg>
+      <p class="cap">输入：顺着 INTERCONNECT + 组合 IOPATH 走到第一颗带 HOLD/SETUP 的 D。输出：反方向走到 Q，只用来确认路径存在，延迟不写进 TB。</p>
+    </div>
+    <p>输出若只垫 1 ps，VIP 会看见 B 比 W 早到。为什么要对齐见 <a href="#align">波形和电路</a>；完整报错日志见 <a href="#case">特殊案例</a>。数据总线仍 per-bit；W/B 握手抬到 0.400 ns。</p>
+
+    <h2 id="script">抽取脚本怎么抓</h2>
+    <p>脚本：<code>tb_axi_vip/scripts/extract_io_sdf_delay.py</code>（Python 3.11）。入口：</p>
+    <pre><code>python3.11 scripts/extract_io_sdf_delay.py \
+  --sdf    syn/tsram/pt/netlist_incr/llc_top.pt.tt.sdf \
+  --netlist syn/tsram/icc/netlist/llc_top.incr.v \
+  --svh    common/llc_io_bit_delay.svh \
+  --json   common/llc_io_bit_delay.json
+# 或：cd tb_axi_vip &amp;&amp; make io-delay</code></pre>
+    <p>它不跑 PT，也不调 Liberty。只做三件事：从网表列出端口 bit、<a href="#script-graph">把 SDF 收成有向图、按 IO 类型在图上走路</a>。关键字全部是 SDF/网表里的固定 token，下面按「给什么词、认成什么」写。</p>
+
+    <h3 id="script-graph">「收成有向图、在图上走路」是什么意思</h3>
+    <p>SDF 原文是一份<strong>延迟清单</strong>，不是电路图。PT 按实例一段段写 <code>INTERCONNECT</code> / <code>IOPATH</code>，前后两条不必相邻。脚本要问的是「从端口到某颗 D 一共多慢」，必须先把清单变成一张可以搜路的图，再按这个 bit 是输入还是输出决定从哪出发、朝哪走、在哪停、边权用 min 还是 max。</p>
+
+    <h4>1. 收成有向图：一条 SDF 就是一条边</h4>
+    <p>节点是「一个可以标延迟的点」：顶层端口名，或 <code>实例/脚</code>。边有方向、有权重（ns）：</p>
+    <table>
+      <thead><tr><th>SDF 原文</th><th>图上的边</th></tr></thead>
+      <tbody>
+        <tr><td><code>(INTERCONNECT s_wdata[0] u_slv/ctmTdsLR_1_34848/A2 (0.000::0.000))</code></td><td><code>s_wdata[0]</code> → <code>…/A2</code>，权 0.000（线）</td></tr>
+        <tr><td><code>(IOPATH A2 Z (0.058::0.058) (0.064::0.064))</code> 挂在 INSTANCE <code>…/ctmTdsLR_1_34848</code></td><td><code>…/A2</code> → <code>…/Z</code>，权 min=0.058（门）</td></tr>
+        <tr><td><code>(INTERCONNECT …/Z u_split/U2117/I1 (0.001::0.001))</code></td><td><code>…/Z</code> → <code>U2117/I1</code>，权 0.001</td></tr>
+        <tr><td>该 INSTANCE 有 <code>(HOLD … D … CP …)</code></td><td>不建边。只给这颗实例打「时序单元」标签，D/CP 当作停点</td></tr>
+      </tbody>
+    </table>
+    <p>代码里就是两张表：<code>ic_fwd[src] = [(dst, dmin, dmax), …]</code>，<code>iopath[inst][(inpin,outpin)] = (dmin, dmax)</code>。走的时候：站在节点 <code>inst/pin</code> 上，先看有没有从它出去的 INTERCONNECT；若这颗 inst <strong>不是</strong> FF，再把匹配 <code>inpin==pin</code> 的 IOPATH 接到 <code>inst/outpin</code>。有 HOLD/SETUP 的实例禁止再走 IOPATH，否则会穿过 CP→Q，把下一拍也算进「端口到第一级 D」。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 420" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="SDF 清单变成有向图">
+        <rect width="1040" height="420" fill="#fffcf6"/>
+        <defs>
+          <marker id="gw" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#1c1915"/></marker>
+          <marker id="gwd" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#8a8173"/></marker>
+        </defs>
+        <text x="16" y="22" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">SDF 清单（左）对应右图的边 ①–⑤。箭头一律端口 → 门脚 → D，没有回流。</text>
+
+        <rect x="12" y="36" width="300" height="368" rx="8" fill="#fffdf8" stroke="#8a6a3a"/>
+        <text x="162" y="58" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">SDF 里的几行</text>
+        <text x="24" y="84" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">①</text>
+        <text x="44" y="84" font-size="11" font-family="Consolas, monospace">INTERCONNECT</text>
+        <text x="44" y="102" font-size="11" font-family="Consolas, monospace">s_wdata[0] → CKAN2/A2</text>
+        <text x="44" y="118" font-size="11" fill="#b5471a" font-family="Consolas, monospace">0.000</text>
+        <text x="24" y="146" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">②</text>
+        <text x="44" y="146" font-size="11" font-family="Consolas, monospace">IOPATH CKAN2 A2 → Z</text>
+        <text x="44" y="162" font-size="11" fill="#b5471a" font-family="Consolas, monospace">0.058</text>
+        <text x="24" y="190" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">③</text>
+        <text x="44" y="190" font-size="11" font-family="Consolas, monospace">INTERCONNECT</text>
+        <text x="44" y="208" font-size="11" font-family="Consolas, monospace">CKAN2/Z → U2117/I1</text>
+        <text x="44" y="224" font-size="11" fill="#b5471a" font-family="Consolas, monospace">0.001</text>
+        <text x="24" y="252" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">④</text>
+        <text x="44" y="252" font-size="11" font-family="Consolas, monospace">IOPATH MUX2 I1 → Z</text>
+        <text x="44" y="268" font-size="11" fill="#b5471a" font-family="Consolas, monospace">0.040</text>
+        <text x="24" y="296" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">⑤</text>
+        <text x="44" y="296" font-size="11" font-family="Consolas, monospace">INTERCONNECT</text>
+        <text x="44" y="314" font-size="11" font-family="Consolas, monospace">U2117/Z → req0/D</text>
+        <text x="44" y="330" font-size="11" fill="#b5471a" font-family="Consolas, monospace">0.000</text>
+        <text x="24" y="360" font-size="11" fill="#8a8173" font-family="Consolas, monospace">HOLD / SETUP 不建边</text>
+        <text x="24" y="378" font-size="11" fill="#8a8173" font-family="Consolas, monospace">只给这颗 FF 打停点标签</text>
+        <text x="24" y="396" font-size="11" fill="#8a8173" font-family="Consolas, monospace">CP→Q 也不建边</text>
+
+        <path d="M312 180 H336" fill="none" stroke="#1c1915" stroke-width="1.6" marker-end="url(#gw)"/>
+
+        <circle cx="378" cy="88" r="30" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="378" y="84" text-anchor="middle" font-size="10" font-family="Consolas, monospace">s_wdata</text>
+        <text x="378" y="98" text-anchor="middle" font-size="10" font-family="Consolas, monospace">[0]</text>
+        <text x="424" y="70" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">① 0</text>
+        <path d="M408 88 H460" fill="none" stroke="#1c1915" stroke-width="1.6" marker-end="url(#gw)"/>
+        <circle cx="494" cy="88" r="30" fill="#fffdf8" stroke="#8a6a3a"/>
+        <text x="494" y="84" text-anchor="middle" font-size="10" font-family="Consolas, monospace">CKAN2</text>
+        <text x="494" y="98" text-anchor="middle" font-size="10" font-family="Consolas, monospace">/A2</text>
+        <text x="540" y="70" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">② 0.058</text>
+        <path d="M524 88 H576" fill="none" stroke="#1c1915" stroke-width="1.6" marker-end="url(#gw)"/>
+        <circle cx="610" cy="88" r="30" fill="#fffdf8" stroke="#8a6a3a"/>
+        <text x="610" y="84" text-anchor="middle" font-size="10" font-family="Consolas, monospace">CKAN2</text>
+        <text x="610" y="98" text-anchor="middle" font-size="10" font-family="Consolas, monospace">/Z</text>
+
+        <text x="648" y="130" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">③ 0.001</text>
+        <path d="M610 118 V180" fill="none" stroke="#1c1915" stroke-width="1.6"/>
+        <path d="M610 180 H656" fill="none" stroke="#1c1915" stroke-width="1.6" marker-end="url(#gw)"/>
+
+        <circle cx="690" cy="180" r="30" fill="#fffdf8" stroke="#8a6a3a"/>
+        <text x="690" y="176" text-anchor="middle" font-size="10" font-family="Consolas, monospace">U2117</text>
+        <text x="690" y="190" text-anchor="middle" font-size="10" font-family="Consolas, monospace">/I1</text>
+        <text x="736" y="162" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">④ 0.040</text>
+        <path d="M720 180 H772" fill="none" stroke="#1c1915" stroke-width="1.6" marker-end="url(#gw)"/>
+        <circle cx="806" cy="180" r="30" fill="#fffdf8" stroke="#8a6a3a"/>
+        <text x="806" y="176" text-anchor="middle" font-size="10" font-family="Consolas, monospace">U2117</text>
+        <text x="806" y="190" text-anchor="middle" font-size="10" font-family="Consolas, monospace">/Z</text>
+        <text x="852" y="162" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">⑤ 0</text>
+        <path d="M836 180 H888" fill="none" stroke="#1c1915" stroke-width="1.6" marker-end="url(#gw)"/>
+        <circle cx="926" cy="180" r="34" fill="#f8e6dc" stroke="#b5471a" stroke-width="1.8"/>
+        <text x="926" y="172" text-anchor="middle" font-size="10" font-weight="700" font-family="Consolas, monospace">req0/D</text>
+        <text x="926" y="188" text-anchor="middle" font-size="10" fill="#b5471a" font-family="Segoe UI, sans-serif">停</text>
+        <text x="980" y="176" font-size="10" fill="#8a8173" font-family="Consolas, monospace">无</text>
+        <text x="980" y="190" font-size="10" fill="#8a8173" font-family="Consolas, monospace">CP→Q</text>
+
+        <text x="624" y="248" font-size="11" fill="#8a8173" font-family="Consolas, monospace">同一 Z 的另一条 INTERCONNECT（非最短，不取）</text>
+        <path d="M610 118 V272" fill="none" stroke="#8a8173" stroke-width="1.3" stroke-dasharray="5 3"/>
+        <path d="M610 272 H656" fill="none" stroke="#8a8173" stroke-width="1.3" stroke-dasharray="5 3" marker-end="url(#gwd)"/>
+        <circle cx="690" cy="272" r="28" fill="#f4efe6" stroke="#8a8173" stroke-dasharray="4 3"/>
+        <text x="690" y="268" text-anchor="middle" font-size="10" fill="#5c564c" font-family="Consolas, monospace">U1886</text>
+        <text x="690" y="282" text-anchor="middle" font-size="10" fill="#5c564c" font-family="Consolas, monospace">/I1 req1</text>
+        <text x="736" y="276" font-size="10" fill="#8a8173" font-family="Segoe UI, sans-serif">扇出仍在这张图上</text>
+
+        <text x="330" y="330" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">最短路只走实线：0 + 0.058 + 0.001 + 0.040 + 0 = 0.099 ns（Tpin2d）。虚线是同一节点的其它出边。</text>
+        <text x="330" y="354" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">「共用一张图」：s_wdata[255]、s_wready 是这张图上另外的源/汇，不是另建一张图。搜索从各自端口出发。</text>
+        <text x="330" y="378" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">节点是「一只脚」不是「一门」：CKAN2 的 A2 和 Z 是两个点，② 才是 IOPATH。</text>
+        <text x="330" y="402" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">HOLD 不画成 D←CP。CP 和 D 只是停点标签，图上没有这条边。</text>
+      </svg>
+      <p class="cap">旧图把 ③ 画成从 Z 折回左边的 MUX，箭头方向反了。实际是 Z 继续向右/向下到 U2117/I1，并另扇出到 req1。</p>
+    </div>
+
+    <h4>2. 按 IO 类型走路：起点、方向、边权、停点都不同</h4>
+    <p>图建好是一张全芯片的大图。每个端口 bit 在这张图上跑一次搜索，规则随方向变：</p>
+    <table>
+      <thead><tr><th></th><th>输入（s_wdata[0]、s_wvalid…）</th><th>输出（prdata[0]、s_awready…）</th><th>时钟到达（辅助，不是 delay cell）</th></tr></thead>
+      <tbody>
+        <tr><td>起点</td><td>该端口节点，距离 0</td><td>该端口节点，距离 0</td><td><code>clk</code> 端口</td></tr>
+        <tr><td>边的方向</td><td>顺着 INTERCONNECT / 组合 IOPATH（芯片往里）</td><td>把边反过来走（从端口退回芯片里）</td><td>只走 CK*/ZCTS* 缓冲，以及它们连到 FF CP 的线</td></tr>
+        <tr><td>边权</td><td><strong>min</strong>（hold 怕快数据）</td><td>min（只用来确认 Q 在哪）</td><td><strong>max</strong>（hold 怕晚时钟）</td></tr>
+        <tr><td>算法</td><td>Dijkstra：先弹出当前最短节点</td><td>同样 Dijkstra，图先 reverse</td><td>松弛求最长到达（SPFA 一类）</td></tr>
+        <tr><td>停</td><td>第一次踩到某颗 FF 的 <strong>D</strong></td><td>第一次踩到某颗 FF 的 <strong>Q/QN</strong></td><td>记录每颗需要的 FF 的 CP 到达；不进 D</td></tr>
+        <tr><td>结果怎么用</td><td>累加值 = Tpin2d，再算 T_tb</td><td>累加值丢掉，T_tb 固定 1 ps</td><td>Tclk_max，和 HOLD 一起算 residue</td></tr>
+      </tbody>
+    </table>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 420" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="三种走路方向">
+        <rect width="1040" height="420" fill="#fffcf6"/>
+        <defs>
+          <marker id="gi" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#1f4d3a"/></marker>
+          <marker id="go" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#b5471a"/></marker>
+          <marker id="gc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#4a5a8a"/></marker>
+        </defs>
+        <text x="16" y="24" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">同一颗 FF，三种走法踩的点和方向都不一样</text>
+
+        <rect x="20" y="44" width="320" height="250" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="180" y="70" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">输入 · 往里走 min</text>
+        <text x="180" y="92" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">min_path_to_d</text>
+        <rect x="44" y="110" width="80" height="36" rx="6" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="84" y="132" text-anchor="middle" font-size="11" font-family="Consolas, monospace">端口</text>
+        <path d="M124 128 H168" stroke="#1f4d3a" stroke-width="1.8" marker-end="url(#gi)"/>
+        <rect x="168" y="110" width="80" height="36" rx="6" fill="#fffdf8" stroke="#1f4d3a"/>
+        <text x="208" y="132" text-anchor="middle" font-size="11" font-family="Consolas, monospace">组合</text>
+        <path d="M248 128 H292" stroke="#1f4d3a" stroke-width="1.8" marker-end="url(#gi)"/>
+        <rect x="292" y="110" width="36" height="36" rx="6" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="310" y="132" text-anchor="middle" font-size="11" font-weight="700" font-family="Consolas, monospace">D</text>
+        <text x="180" y="172" text-anchor="middle" font-size="12" fill="#1f4d3a" font-family="Segoe UI, sans-serif">踩到 D 立刻停</text>
+        <text x="180" y="194" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">不走进 Q，也不绕到别的扇出</text>
+        <text x="180" y="216" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">若两路都能到 D，取权和更小的</text>
+        <text x="180" y="250" text-anchor="middle" font-size="12" font-family="Consolas, monospace">Tpin2d = 路上 min 之和</text>
+        <text x="180" y="274" text-anchor="middle" font-size="11" fill="#5c564c">wdata / wvalid / wstrb / psel</text>
+
+        <rect x="360" y="44" width="320" height="250" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="520" y="70" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">输出 · 往回走 min</text>
+        <text x="520" y="92" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">min_path_from_q</text>
+        <rect x="384" y="110" width="80" height="36" rx="6" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="424" y="132" text-anchor="middle" font-size="11" font-family="Consolas, monospace">端口</text>
+        <path d="M518 128 H474" stroke="#b5471a" stroke-width="1.8" marker-end="url(#go)"/>
+        <rect x="518" y="110" width="80" height="36" rx="6" fill="#fffdf8" stroke="#b5471a"/>
+        <text x="558" y="132" text-anchor="middle" font-size="11" font-family="Consolas, monospace">BUF</text>
+        <path d="M652 128 H608" stroke="#b5471a" stroke-width="1.8" marker-end="url(#go)"/>
+        <rect x="652" y="110" width="36" height="36" rx="6" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="670" y="132" text-anchor="middle" font-size="11" font-weight="700" font-family="Consolas, monospace">Q</text>
+        <text x="520" y="172" text-anchor="middle" font-size="12" fill="#b5471a" font-family="Segoe UI, sans-serif">边先 reverse 再 Dijkstra</text>
+        <text x="520" y="194" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">找到 Q 只为证明路径在 SDF 里</text>
+        <text x="520" y="216" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">这段延迟 DUT 反标已经有了</text>
+        <text x="520" y="250" text-anchor="middle" font-size="12" font-family="Consolas, monospace">T_tb = 0.001  （不用路上的和）</text>
+        <text x="520" y="274" text-anchor="middle" font-size="11" fill="#5c564c">prdata / awready / bvalid / rdata</text>
+
+        <rect x="700" y="44" width="320" height="250" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="860" y="70" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">时钟 · 往里走 max</text>
+        <text x="860" y="92" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">max_clk_to_cps</text>
+        <rect x="724" y="110" width="64" height="36" rx="6" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="756" y="132" text-anchor="middle" font-size="11" font-family="Consolas, monospace">clk</text>
+        <path d="M788 128 H828" stroke="#4a5a8a" stroke-width="1.8" marker-end="url(#gc)"/>
+        <rect x="828" y="110" width="80" height="36" rx="6" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="868" y="132" text-anchor="middle" font-size="11" font-family="Consolas, monospace">CTSBUF</text>
+        <path d="M908 128 H948" stroke="#4a5a8a" stroke-width="1.8" marker-end="url(#gc)"/>
+        <rect x="948" y="110" width="52" height="36" rx="6" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="974" y="132" text-anchor="middle" font-size="11" font-weight="700" font-family="Consolas, monospace">CP</text>
+        <text x="860" y="172" text-anchor="middle" font-size="12" fill="#4a5a8a" font-family="Segoe UI, sans-serif">普通 AND/MUX 的边直接丢掉</text>
+        <text x="860" y="194" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">否则数据锥会污染时钟到达</text>
+        <text x="860" y="216" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">层次名断了就会 Tclk 缺省</text>
+        <text x="860" y="250" text-anchor="middle" font-size="12" font-family="Consolas, monospace">Tclk_max 给 residue 公式</text>
+        <text x="860" y="274" text-anchor="middle" font-size="11" fill="#5c564c">本次 13/792 输入连上了</text>
+
+        <text x="16" y="324" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">「按 IO 类型」不是三张图，是同一张图三套规则。网表 input/output 决定用左还是中；clk 名字决定用右。DATA_BUSES 只影响抽完之后要不要抬握手，不改变怎么走。</text>
+        <text x="16" y="348" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">Dijkstra 每次弹出「当前距离最小」的节点。所以输入会自然停在最快的那颗 D——这就是 wstrb[0] 落到 rfifo mem_reg、而不是 split 接口寄存器的原因：那条组合路的权和更小。</text>
+        <text x="16" y="372" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">搜索有上限（输入 40 万节点、时钟 200 万次松弛），防止环或扇出把内存撑爆。走不到停点就记 miss，T_tb 退回 1 ps。</text>
+        <text x="16" y="396" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">json 里 TRACE_BITS 的 trace 数组就是把 prev 指针从停点倒推回端口，得到这一页门级图上的逐步弧。</text>
+      </svg>
+      <p class="cap">左绿往 D，中橙从端口退回 Q，右蓝只踩时钟树。三种走法的边权（min/max）和停点（D/Q/CP）都不共用。</p>
+    </div>
+    <p>一句话：<strong>图是 SDF 的拓扑，走是按这个 bit 在芯片上的角色选的搜索。</strong> 不先建图，清单无法累加；不按 IO 类型选规则，就会把输出的 Q→port 再垫一遍，或把数据锥当成时钟。</p>
+
+    <h3 id="script-kw">抓取关键字（给脚本看的词）</h3>
+    <table>
+      <thead><tr><th>来源</th><th>正则 / 字面量</th><th>认成什么</th></tr></thead>
+      <tbody>
+        <tr><td>网表</td><td><code>^module llc_top </code></td><td>开始读端口。顶层名写死；换 IP 改这一行或加 <code>--top</code>。</td></tr>
+        <tr><td>网表</td><td><code>^(input|output|inout)\s+(?:\[(\d+)\s*:\s*(\d+)\]\s+)?(\w+)</code></td><td>方向、总线宽度、端口名。展开成 <code>s_wdata[0]…[255]</code>。</td></tr>
+        <tr><td>网表</td><td>下一行 <code>module </code> 或端口表 <code>);</code></td><td>端口表结束。不解析实例。</td></tr>
+        <tr><td>SDF 头</td><td><code>SDFVERSION</code> / <code>TIMESCALE</code> / <code>PROGRAM</code> / <code>VENDOR</code> / <code>DESIGN</code></td><td>人工核对用。数字按 <strong>ns</strong> 读（本份是 <code>TIMESCALE 1ns</code>）。脚本目前不解析头。</td></tr>
+        <tr><td>SDF</td><td><code>(CELLTYPE "…")</code></td><td>记下当前单元类型，挂到随后的 INSTANCE。</td></tr>
+        <tr><td>SDF</td><td><code>(INSTANCE path)</code></td><td>层次名。空 INSTANCE 是顶层，只承载 INTERCONNECT。</td></tr>
+        <tr><td>SDF</td><td><code>(INTERCONNECT src dst (r) (f))</code></td><td>有向边。src/dst 是 <code>port</code> 或 <code>inst/pin</code>。取 rise/fall 的 min 和 max。</td></tr>
+        <tr><td>SDF</td><td><code>(IOPATH in out (r) (f))</code></td><td>组合弧。in 可能是 <code>A2</code> 或 <code>(posedge CP)</code>。</td></tr>
+        <tr><td>SDF</td><td><code>(COND … (IOPATH …))</code></td><td>同一 (in,out) 多条件：塌成 min / max。hold 用 min。</td></tr>
+        <tr><td>SDF</td><td><code>(TIMINGCHECK</code> 段里的 <code>(HOLD …)</code> / <code>(SETUP …)</code></td><td>这颗 INSTANCE 是时序单元。D 脚集合、CP 脚名、HOLD 最大值。</td></tr>
+        <tr><td>IOPATH 脚</td><td><code>CP|CK|CLK|E|TE|D|CDN|SDN|I</code></td><td>从 <code>(posedge CP)</code> 里抽出脚名。新工艺若用 <code>GCK</code> 要补这个正则。</td></tr>
+        <tr><td>时钟树</td><td>CELLTYPE 以 <code>CK</code> 开头、含 <code>CTS</code>；实例名含 <code>ZCTS</code> / <code>CTSBUF</code> / <code>CTSINV</code></td><td>只沿着这些走时钟到达。普通 BUF 不进时钟图，避免把数据锥当成钟。</td></tr>
+        <tr><td>停</td><td>当前脚 ∈ 该实例的 HOLD/SETUP D 脚，且不是 CDN/SDN/CP/CK</td><td>输入最短路终点。</td></tr>
+        <tr><td>停（出）</td><td>脚名是 <code>Q</code> / <code>QN</code> / <code>QZ</code> 且实例在 seq 表里</td><td>输出反推终点。</td></tr>
+      </tbody>
+    </table>
+    <pre><code>RE_CELLTYPE = r'\(CELLTYPE\s+"([^"]+)"\)'
+RE_INSTANCE = r'\(INSTANCE\s+([^)]*)\)'
+RE_INTER    = r'\(INTERCONNECT\s+(\S+)\s+(\S+)\s+(\([^)]+\))(?:\s+(\([^)]+\)))?'
+RE_IOPATH   = r'\(IOPATH\s+(\([^)]+\)|\S+)\s+(\S+)\s+(\([^)]+\))(?:\s+(\([^)]+\)))?'
+RE_HOLD     = r'\(HOLD\s+\((?:posedge|negedge)\s+(\S+)\)\s+.*?\((?:posedge|negedge)\s+(\S+)\)\s+(\([^)]+\))'
+RE_PORT_DECL= r'^(input|output|inout)\s+(?:\[(\d+)\s*:\s*(\d+)\]\s+)?(\w+)'</code></pre>
+    <p>SDF 按行流式读（本份 TT SDF ~200 万行），不建 AST。一行里要同时有关键字和延迟括号，PT 写出的单行 <code>INTERCONNECT</code> / <code>IOPATH</code> 能对上；若某家工具把一条 INTERCONNECT 拆成多行，这条正则会丢。</p>
+
+    <h3 id="script-io">不同 IO 类型怎么走</h3>
+    <table>
+      <thead><tr><th>类型</th><th>怎么识别</th><th>图上怎么走</th><th>写入 T_tb</th></tr></thead>
+      <tbody>
+        <tr><td><code>clk</code></td><td>端口名恰好是 <code>clk</code></td><td>不抽 delay cell（TB 直通）；只作时钟到达的源</td><td>—</td></tr>
+        <tr><td>输入数据 / 地址 / strobe</td><td>网表 <code>input</code>，且总线名在 <code>DATA_BUSES</code></td><td>端口 → Dijkstra <strong>min</strong>（INTERCONNECT min + 组合 IOPATH min），停在第一颗 D</td><td><code>Tpin2d+1ps</code> 或 residue 公式；<strong>不对齐</strong></td></tr>
+        <tr><td>输入握手 / 控制</td><td><code>input</code>，不在 <code>DATA_BUSES</code>（valid/ready/last/id/resp、psel…）</td><td>同上先抽</td><td>抽完再抬到通道 max</td></tr>
+        <tr><td>输出</td><td>网表 <code>output</code></td><td>端口 ← 反向 Dijkstra min，停在 Q/QN/QZ</td><td>固定 1 ps（Q→port 已在 SDF）</td></tr>
+        <tr><td>输出握手</td><td>output 且不在 DATA_BUSES</td><td>同上</td><td>1 ps 后再抬到通道 max</td></tr>
+        <tr><td>走不到 D / Q</td><td>图不连通、或只碰到宏</td><td>—</td><td>1 ps，json 记 <code>no FF D reachable</code> / <code>no launching Q</code></td></tr>
+      </tbody>
+    </table>
+    <p>组合 vs 时序：有 HOLD/SETUP 的 INSTANCE <strong>禁止再走 IOPATH</strong>（否则会穿过 FF 的 CP→Q）。时钟到达另走一套只含 CK/CTS 的图，边用 <strong>max</strong>。</p>
+    <pre><code>输入有 Tclk： T_tb = max(0, Tclk_max + Thold − Tpin2d) + 0.001
+输入无 Tclk： T_tb = Tpin2d + 0.001          // 本次 746/792 输入走这条
+输出：         T_tb = 0.001
+然后：
+  1) CHANNEL_GROUPS 内，非 DATA_BUSES 的 bit 抬到该组 max
+  2) 再把 W 与 B、AR 与 R（master 同样）成对取 max</code></pre>
+    <p>这两张名单就是「通道关键字」，换协议时改它们，不必改走路算法：</p>
+    <pre><code>DATA_BUSES = {s_wdata, s_wstrb, s_awaddr, s_rdata, m_wdata, m_rdata,
+              paddr, pwdata, prdata, …}   # 保持 per-bit
+
+CHANNEL_GROUPS = [
+  [s_awid, s_awaddr, …, s_awvalid, s_awready],   # AW
+  [s_wdata, s_wstrb, s_wlast, s_wvalid, s_wready],
+  [s_bid, s_bresp, s_bvalid, s_bready],
+  … AR/R、master 五通道、APB
+]</code></pre>
+    <p><code>TRACE_BITS</code> 只决定 json 里哪些 bit 留下逐步弧，方便写这一页；不影响 svh。</p>
+
+    <h3 id="out1ps">DUT → VIP 的输出为什么只垫 1 ps</h3>
+    <p><code>s_wready</code>、<code>s_bvalid</code>、<code>s_awready</code>、<code>prdata</code> 都是 DUT 驱动、VIP 采样。脚本反推到发射 FF 的 Q 之后，<strong>不把 Q→port 写进 delay cell</strong>，只植入 1 ps（<code>timescale 1ns/1ps</code> 的一个精度）。json 里 <code>s_wready</code> 的 <code>t_data_min = 0.258</code> 就是这条 Q→port（<code>count_reg_0_/Q</code> 出来再过缓冲到端口），但 <code>t_tb</code> 抽出来是 0.001，不是 0.258。</p>
+    <p>原因就一条：<strong>芯片里面的那段已经由 <code>$sdf_annotate</code> 贴在网表上了。</strong> Delay cell 在 <code>llc_top</code> 外头，只模拟封装/板级那一截。后仿里没有封装模型，这一截按 0 处理；写成 0 又会和 VIP 的 <code>assign</code> 形成 0-delay 环，所以用 1 ps 拆环，不改变哪一拍采到。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 280" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="输出 1ps 不重复 Q 到 port">
+        <rect width="1040" height="280" fill="#fffcf6"/>
+        <defs>
+          <marker id="o1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#1c1915"/></marker>
+        </defs>
+        <text x="16" y="22" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">s_wready · 两段延迟只能算一次</text>
+        <rect x="16" y="40" width="620" height="160" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="326" y="64" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">DUT llc_top · SDF 已反标</text>
+        <rect x="36" y="80" width="160" height="96" rx="6" fill="#fffdf8" stroke="#8a6a3a"/>
+        <text x="116" y="118" text-anchor="middle" font-size="12" font-weight="700" font-family="Consolas, monospace">count_reg Q</text>
+        <text x="116" y="140" text-anchor="middle" font-size="11" fill="#5c564c">clk→Q 在 SDF</text>
+        <rect x="240" y="80" width="200" height="96" rx="6" fill="#fffdf8" stroke="#8a6a3a"/>
+        <text x="340" y="118" text-anchor="middle" font-size="12" font-weight="700" font-family="Consolas, monospace">BUF / 线</text>
+        <text x="340" y="140" text-anchor="middle" font-size="11" fill="#b5471a" font-family="Consolas, monospace">Q→port = 0.258 ns</text>
+        <rect x="480" y="80" width="136" height="96" rx="6" fill="#fff6e8" stroke="#b5471a"/>
+        <text x="548" y="118" text-anchor="middle" font-size="12" font-weight="700" font-family="Consolas, monospace">dut_s_wready</text>
+        <text x="548" y="140" text-anchor="middle" font-size="11" fill="#5c564c">顶层端口</text>
+        <path d="M196 128 H240" stroke="#1c1915" stroke-width="1.5" marker-end="url(#o1)"/>
+        <path d="M440 128 H480" stroke="#1c1915" stroke-width="1.5" marker-end="url(#o1)"/>
+        <rect x="660" y="40" width="180" height="160" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="750" y="88" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">delay cell</text>
+        <text x="750" y="120" text-anchor="middle" font-size="16" font-weight="700" fill="#1f4d3a" font-family="Consolas, monospace">#0.001 ns</text>
+        <text x="750" y="148" text-anchor="middle" font-size="11" fill="#5c564c">只拆 0-delay 环</text>
+        <text x="750" y="170" text-anchor="middle" font-size="11" fill="#8a8173">不是再加 0.258</text>
+        <rect x="864" y="40" width="160" height="160" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="944" y="100" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">VIP</text>
+        <text x="944" y="128" text-anchor="middle" font-size="11" fill="#5c564c">s_wready</text>
+        <text x="944" y="150" text-anchor="middle" font-size="11" fill="#5c564c">monitor 采样</text>
+        <path d="M636 120 H660" stroke="#1c1915" stroke-width="1.5" marker-end="url(#o1)"/>
+        <path d="M840 120 H864" stroke="#1c1915" stroke-width="1.5" marker-end="url(#o1)"/>
+        <text x="16" y="228" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">若 delay cell 也写成 0.258：VIP 看到的沿 = SDF 的 0.258 + 再垫 0.258。芯片焊盘上并没有这两段，monitor 会无故晚半拍。</text>
+        <text x="16" y="252" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">输入相反：VIP 改数发生在 delay 外侧，DUT 端口还没有这段「芯片外」延迟，所以要把端口→D 的 residual / Tpin2d 垫在 TB 上。</text>
+      </svg>
+      <p class="cap">橙色框里的 0.258 ns 已经在仿真里发生了。灰色 delay cell 再写 0.258 就是 double-count。</p>
+    </div>
+    <table>
+      <thead><tr><th>若输出 delay cell 写成</th><th>VIP 看见的相对 DUT 端口</th><th>后果</th></tr></thead>
+      <tbody>
+        <tr><td>0</td><td>同时刻</td><td>和 VIP 的连续 assign 容易形成 0-delay 环，调度乱、持 X</td></tr>
+        <tr><td><strong>1 ps</strong></td><td>几乎同时刻（一个精度）</td><td>拆环；哪一拍采到不变</td></tr>
+        <tr><td>Q→port（wready 0.258）</td><td>再晚 0.258 ns</td><td>内部延迟算了两遍</td></tr>
+        <tr><td>和输入一样的 0.6 ns</td><td>所有输出一起再晚 0.6</td><td>相对顺序还在；setup 窗口被 TB 吃掉</td></tr>
+      </tbody>
+    </table>
+    <p>1 ps 是「抽出来」的出向值。svh 里现在的 <code>LLC_DLY_s_wready = 0.400</code> 是后来握手对齐加上去的：VIP monitor 在 delay <strong>外侧</strong>看，B 和 W 的出向必须同一把尺子，否则会报 BVALID before WVALID（<a href="#align">为什么要对齐</a> · <a href="#case">案例</a>）。<code>prdata</code> 不进 AXI 握手组，所以仍是 0.001。</p>
+
+    <h3 id="script-sdf">不同 SDF 怎么处理</h3>
+    <table>
+      <thead><tr><th>SDF</th><th>头里能看见</th><th>脚本会怎样</th><th>能不能用来抽 IO</th></tr></thead>
+      <tbody>
+        <tr><td>PT 增量 TT（现在这份）</td><td><code>SDFVERSION OVI 3.0</code>，<code>PROGRAM PrimeTime</code>，<code>TIMESCALE 1ns</code>，互连非 0</td><td>INTERCONNECT + IOPATH 都有真实 min/max</td><td><strong>要这份</strong></td></tr>
+        <tr><td>PT 增量 FF</td><td>同结构，<code>OPERATING CONDITION</code> 变 ff</td><td>拓扑一样，数字更大/更小。hold 更紧</td><td>要看 hold 后仿再抽 FF；功能后仿用 TT</td></tr>
+        <tr><td>PT 布线前 <code>pt/netlist/llc_top.pt.tt.sdf</code></td><td>同样 PrimeTime，INSTANCE 是 place 后、route_opt 前的名字</td><td>能 parse，但和 <code>llc_top.incr.v</code> 对不齐</td><td>必须和<strong>同一份</strong>网表配对</td></tr>
+        <tr><td>DC <code>syn/tsram/netlist/llc_top.sdf</code></td><td><code>OVI 2.1</code>，<code>PROGRAM Design Compiler cmos</code>，互连几乎全 0</td><td>正则仍能抓；Tpin2d 只剩 IOPATH，线延丢了</td><td><strong>不要</strong>。抽出的 bit 差会被抹平</td></tr>
+      </tbody>
+    </table>
+    <p>延迟括号 <code>(min:typ:max)</code> 或 <code>(min::max)</code>：脚本用 <code>[-+0-9.eE]+</code> 抽出所有数再取 min/max，两种都能吃。rise 和 fall 两组都有时，数据路取更小的 min、时钟路取更大的 max。</p>
+    <p><code>COND</code>：PT 对 MUX/AO 会按输入取值写多条 IOPATH。脚本不求值布尔式，只把同一 <code>(inpin, outpin)</code> 的延迟并成一条 min/max——hold 要的就是「任何条件下最快的那条弧」。</p>
+    <p>宏：找不到 <code>CELLTYPE "TS1N28…"</code> 就没有宏内部弧。端口若只进宏、中间没有带 HOLD 的标准单元 FF，这条 bit 会 <code>no FF D reachable</code>，T_tb=1 ps。</p>
+
+    <h3 id="script-iter">SDF / 网表迭代</h3>
+    <p>每次 <code>route_opt</code> 或重跑 PT，INSTANCE 会变（<code>ctmTdsLR_*</code>、<code>ropt_mt_inst_*</code>、<code>HFSBUF_*</code> 都是工具插的）。旧 svh 里的 0.100 对不上新 SDF。流程是：</p>
+    <ol>
+      <li>网表和 SDF 必须同一轮：incr 网表配 <code>pt/netlist_incr/*.sdf</code>，不要混 DC 网表和 PT SDF。</li>
+      <li><code>make io-delay</code> 重抽 svh/json。json 的 <code>sdf</code> / <code>netlist</code> 字段记下源路径。</li>
+      <li>gate simv 要重编（<code>llc_io_bit_delay.svh</code> 是 localparam）。</li>
+      <li>看 json：<code>counts.input_ok</code>、<code>wdata_stats</code>、握手是否仍被抬到合理的通道 max。W/B 的 0.400 会随最慢 wstrb 变。</li>
+      <li>TT 和 FF 是两份 SDF，两份 svh；不要用 TT 抽的 delay 去配 FF 反标，也不要反过来。</li>
+    </ol>
+    <p>时钟反推失败（本次 746/792）通常是 CTS 实例跨层次、名字没有 <code>u_split/</code> 前缀，图在层次边界断了。迭代时若 CTS 命名规则变了，改 <code>is_clk_buf()</code> 里那几个子串，不要放宽到所有 BUF——否则数据锥会污染时钟到达。</p>
+
+    <h3 id="script-ip">换 IP / 换工艺要改什么</h3>
+    <table>
+      <thead><tr><th>变什么</th><th>改哪里</th><th>别改错</th></tr></thead>
+      <tbody>
+        <tr><td>顶层模块名</td><td><code>parse_llc_top_ports</code> 里 <code>module llc_top</code>；以及端口表是否仍是 ANSI 一行一个 <code>input [n:0] foo;</code></td><td>不要去 parse 全网表实例。端口表够了。</td></tr>
+        <tr><td>时钟端口名</td><td>现在写死 <code>"clk"</code>。双时钟 / <code>aclk</code> 要列源。</td><td>rst_n 不要当 clk 源。</td></tr>
+        <tr><td>AXI 还是 ACE / APB 位宽变了</td><td>只改 <code>CHANNEL_GROUPS</code> 和 <code>DATA_BUSES</code> 名单。走路算法通用。</td><td>数据总线进 DATA_BUSES，否则会被抬成通道 max，按 bit 抽就没了。</td></tr>
+        <tr><td>没有 VIP、不需要握手对齐</td><td>关掉 <code>equalize_handshake()</code></td><td>有 svt_axi monitor 就不要关，见 <a href="#align">为什么要对齐</a>。</td></tr>
+        <tr><td>工艺：FF 脚名</td><td>TSMC 28 7T 是 <code>D/CP/Q/CDN</code>。有的库是 <code>CK</code>、<code>CLK</code>、<code>QN</code>。<code>iopath_pin</code> 和 <code>seq</code> 停点已经含 CP/CK/CLK/Q/QN/QZ。</td><td>新脚 <code>GCK</code> / <code>SE</code> 要加。不要把 CDN 当数据脚（已排除）。</td></tr>
+        <tr><td>时钟缓冲命名</td><td>28HPC+ 是 <code>CKBD</code> / <code>CKND</code> / <code>ZCTSBUF</code> / <code>ZCTSINV</code>。别的 foundry 可能是 <code>CLKBUFX</code>、<code>BUF_CTS</code></td><td>改 <code>is_clk_buf()</code> 的前缀/子串，用新 SDF 抽一次看 <code>ff with clk arrival</code> 数量。</td></tr>
+        <tr><td>CELLTYPE 后缀</td><td><code>BWP7T40P140</code> 只出现在 json 的 celltype 字段，走路不依赖它</td><td>不要用单元名匹配「这是不是 FF」——用 HOLD/SETUP。</td></tr>
+        <tr><td>TIMESCALE</td><td>本脚本把括号里的数当 ns。<code>TIMESCALE 1ps</code> 的 SDF 会大三个数量级</td><td>抽之前读头。若不是 1ns，先换 PT 写出 ns，或在 parse_delay_group 乘系数。</td></tr>
+        <tr><td>多电压 / MCMM</td><td>一份 SDF 一个 corner。TT、FF 各抽各的 svh</td><td>不要把两份 INTERCONNECT 混进同一张图。</td></tr>
+        <tr><td>层次 SDF</td><td>现在只读顶层那一份 PT 写出的扁平 INSTANCE（<code>u_slv/…</code>）</td><td>若 PT 按子模块拆多份 SDF，要么再 annotate merge，要么脚本读多文件把 INSTANCE 拼前缀。</td></tr>
+      </tbody>
+    </table>
+    <p>判定「这是不是 FF」不要用单元名里的 <code>DF</code>：route_opt 会插 <code>DEL025D1</code>、<code>CKAN2</code>，名字不像门。SDF 的 <code>HOLD</code>/<code>SETUP</code> 才是工艺无关的时序单元标记。</p>
+    <div class="note">推广到别的 IP：端口表 + 通道名单 + 时钟端口 +（如需要）时钟缓冲前缀。图算法和「输入 min 到 D / 输出 1 ps」可以原样搬。关键字不要写成 <code>s_wdata</code> 这种业务名，那只属于 CHANNEL_GROUPS。</div>
+
+    <h2 id="align">为什么要把握手对齐到 0.400 ns</h2>
+    <div class="jump">
+      <a href="#align-ckt">谁在哪一侧看</a>
+      <a href="#align-vip">VIP 波形</a>
+      <a href="#align-dut">DUT 波形</a>
+      <a href="#align-after">对齐之后</a>
+    </div>
+    <p>0.400 <strong>不是</strong> <code>s_wready</code> 在 SDF 里 Q→port 的和（那是 0.258 ns，已经反标在 DUT 上）。它是 W+B 组里抽出来的 T_tb 取 max，当前来自 <code>s_wstrb[23]</code> 的端口→D = 0.399，再加 1 ps。脚本把这个数写回 <code>s_wvalid</code> / <code>s_wready</code> / <code>s_wlast</code> / <code>s_bvalid</code> / <code>s_bready</code> / <code>s_bid</code> / <code>s_bresp</code>。wdata / wstrb 自己仍按 bit。</p>
+    <p>对齐做两件不同的事，缺一不可：</p>
+    <ol>
+      <li><strong>VIP 侧：</strong> monitor 在 delay cell 外侧看管脚。入向和出向数字差很大时，它看见的 W→B 顺序会被拧掉，报协议错。DUT 内部其实没违例。</li>
+      <li><strong>DUT 侧：</strong> 若 WVALID 只垫 0.166、最慢 wstrb 垫 0.400，芯片会先看到 valid、后看到 strobe。同一拍采样会采到旧 strobe。</li>
+    </ol>
+    <p>统一 0.6 ns 时这两件事都不会暴露：所有位一起晚，相对顺序不变。按 bit 抽完必须再对齐握手，否则 test 03 会在 174 ns 起报 <code>BVALID asserted before WVALID/WREADY</code>。</p>
+
+    <h3 id="align-ckt">电路：谁在哪一侧看时间</h3>
+    <p>clk 直通。VIP 驱动的沿，monitor 立刻看见，DUT 要等入向 delay。DUT 打出的沿，芯片端口已经带了 SDF，monitor 还要等出向 delay。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 420" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="对齐前 delay 电路">
+        <rect width="1040" height="420" fill="#fffcf6"/>
+        <defs>
+          <marker id="al1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#1c1915"/></marker>
+          <marker id="al1r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#b5471a"/></marker>
+        </defs>
+        <text x="16" y="22" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">对齐前 · 抽出来的数（svh 尚未 equalize）</text>
+        <rect x="16" y="40" width="200" height="360" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="116" y="70" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">VIP + monitor</text>
+        <text x="116" y="94" text-anchor="middle" font-size="11" fill="#b5471a" font-family="Segoe UI, sans-serif">采样点在这里</text>
+        <text x="116" y="150" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">立刻看见自己的</text>
+        <text x="116" y="170" text-anchor="middle" font-size="12" font-family="Consolas, monospace">WVALID / BREADY</text>
+        <text x="116" y="210" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">晚 1 ps 才看见 DUT 的</text>
+        <text x="116" y="230" text-anchor="middle" font-size="12" font-family="Consolas, monospace">WREADY / BVALID</text>
+        <text x="116" y="360" text-anchor="middle" font-size="11" fill="#8a6a3a" font-family="Segoe UI, sans-serif">协议检查只看这一列</text>
+
+        <rect x="248" y="40" width="520" height="360" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="508" y="68" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">llc_dut_io_delay · 对齐前</text>
+        <rect x="272" y="88" width="220" height="56" rx="6" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="382" y="112" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">WVALID 入向</text>
+        <text x="382" y="132" text-anchor="middle" font-size="13" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">0.166 ns</text>
+        <rect x="524" y="88" width="220" height="56" rx="6" fill="#fffdf8" stroke="#8a6a3a"/>
+        <text x="634" y="112" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">wstrb[23] 入向</text>
+        <text x="634" y="132" text-anchor="middle" font-size="13" font-weight="700" fill="#1c1915" font-family="Consolas, monospace">0.400 ns</text>
+        <rect x="272" y="160" width="220" height="56" rx="6" fill="#fffdf8" stroke="#8a6a3a"/>
+        <text x="382" y="184" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">wdata[] 入向</text>
+        <text x="382" y="204" text-anchor="middle" font-size="12" font-family="Consolas, monospace">0.086 … 0.286</text>
+        <rect x="524" y="160" width="220" height="56" rx="6" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="634" y="184" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">BREADY 入向</text>
+        <text x="634" y="204" text-anchor="middle" font-size="13" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">0.032 ns</text>
+        <rect x="272" y="232" width="220" height="56" rx="6" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="382" y="256" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">WREADY 出向</text>
+        <text x="382" y="276" text-anchor="middle" font-size="13" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">0.001 ns</text>
+        <rect x="524" y="232" width="220" height="56" rx="6" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="634" y="256" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">BVALID 出向</text>
+        <text x="634" y="276" text-anchor="middle" font-size="13" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">0.001 ns</text>
+        <text x="508" y="320" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">红色数字不对称：入向 0.166 / 0.400，出向 0.001</text>
+        <text x="508" y="344" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">monitor 和 DUT 用的不是同一把尺子</text>
+        <text x="508" y="376" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">clk 直通 0 ns</text>
+
+        <rect x="800" y="40" width="224" height="360" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="912" y="70" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">DUT 端口</text>
+        <text x="912" y="94" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">SDF 已反标</text>
+        <text x="912" y="180" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">内部仍是先 W 后 B</text>
+        <text x="912" y="204" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">但先看到 valid</text>
+        <text x="912" y="224" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">后看到 wstrb[23]</text>
+        <path d="M216 128 H248" fill="none" stroke="#1c1915" stroke-width="1.5" marker-end="url(#al1)"/>
+        <path d="M768 128 H800" fill="none" stroke="#1c1915" stroke-width="1.5" marker-end="url(#al1)"/>
+        <path d="M800 260 H768" fill="none" stroke="#b5471a" stroke-width="1.6" marker-end="url(#al1r)"/>
+        <path d="M248 260 H216" fill="none" stroke="#b5471a" stroke-width="1.6" marker-end="url(#al1r)"/>
+      </svg>
+      <p class="cap">黑箭头入向、红箭头出向。monitor 只看见最左一列；DUT 只看见最右一列。中间那截 delay 两边各看各的。</p>
+    </div>
+
+    <h3 id="align-vip">波形 ① · VIP：B 比 W 握手更早（所以要对齐出向）</h3>
+    <p>ARM §A3.3.1：一笔写的 BVALID 不能出现在该笔 WVALID/WREADY 完成之前。VIP 在时钟沿拉 WVALID（自己立刻看见），WREADY 回 VIP 只有 1 ps、而且 DUT 还要等 0.166 ns 才看见 W——这一沿上 WREADY 仍为 0。与此同时 DUT 已经打出的 BVALID 1 ps 就到 VIP。monitor 看见：WVALID=1、WREADY=0、BVALID=1。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 380" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="对齐前 VIP 波形">
+        <rect width="1040" height="380" fill="#fffcf6"/>
+        <text x="16" y="22" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">对齐前 · 只看 VIP / monitor · 横轴 0.5 ns · T = 174 ns 沿</text>
+        <g stroke="#efe8d8" fill="none">
+          <line x1="80" y1="36" x2="80" y2="300"/>
+          <line x1="372" y1="36" x2="372" y2="300"/>
+          <line x1="784" y1="36" x2="784" y2="300"/>
+          <line x1="960" y1="36" x2="960" y2="300"/>
+        </g>
+        <rect x="82" y="40" width="290" height="200" fill="#b5471a" fill-opacity="0.08"/>
+        <text x="227" y="58" text-anchor="middle" font-size="11" font-weight="700" fill="#b5471a" font-family="Segoe UI, sans-serif">违规窗：W 握手未完成，B 已到</text>
+        <text x="16" y="88" font-size="11" fill="#5c564c" font-family="Consolas, monospace">clk</text>
+        <path d="M80 96 V70 H140 V96 H960" fill="none" stroke="#1c1915" stroke-width="1.5"/>
+        <text x="16" y="124" font-size="11" fill="#5c564c" font-family="Consolas, monospace">WVALID VIP</text>
+        <path d="M80 132 V110 H960" fill="none" stroke="#1f4d3a" stroke-width="2"/>
+        <text x="16" y="160" font-size="11" fill="#5c564c" font-family="Consolas, monospace">WREADY VIP</text>
+        <path d="M80 168 H960" fill="none" stroke="#4a5a8a" stroke-width="2"/>
+        <text x="200" y="164" font-size="10" fill="#4a5a8a" font-family="Consolas, monospace">这 0.5 ns 内仍为 0</text>
+        <text x="16" y="200" font-size="11" fill="#5c564c" font-family="Consolas, monospace">BVALID VIP</text>
+        <path d="M80 208 H82 V186 H960" fill="none" stroke="#b5471a" stroke-width="2.2"/>
+        <text x="200" y="182" font-size="10" fill="#b5471a" font-family="Consolas, monospace">+1 ps 就到</text>
+        <text x="16" y="248" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">sample()：BVALID asserted before WVALID/WREADY。芯片里 B 仍在 W 之后，是 TB 把时间轴拧了。</text>
+        <text x="16" y="272" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">BREADY 入向 0.032、BVALID 出向 0.001 还会让 BVALID 在 VIP 侧亮一截就掉，报 bvalid_interrupted。</text>
+        <text x="80" y="320" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">0</text>
+        <text x="372" y="320" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">0.166</text>
+        <text x="784" y="320" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">0.400</text>
+        <text x="960" y="320" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">0.500 ns</text>
+        <text x="16" y="352" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">对齐要把 WREADY / BVALID / BREADY 和 WVALID 写成同一把尺子，VIP 看到的先后才回到 DUT 内部的先后。</text>
+      </svg>
+      <p class="cap">0.400 在这里的作用：让出向的 B 和入向的 W 晚同样多，不是把 wready 的 SDF 0.258 再加一遍。</p>
+    </div>
+
+    <h3 id="align-dut">波形 ② · DUT：valid 比最慢 strobe 先到（所以要对齐入向）</h3>
+    <p>若只修 VIP、把手势抬到握手线自己的 max（WVALID 0.166），<code>s_wstrb[23]</code> 仍是 0.400。DUT 会在 0.166 ns 看见 WVALID=1，要到 0.400 ns 才看见这根 strobe。同一拍采样会用旧 strobe。所以 max 必须把数据/strobe 的 T_tb 算进去，再写回握手线；strobe 自己保持 per-bit。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 340" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="DUT 侧 valid 早于 strobe">
+        <rect width="1040" height="340" fill="#fffcf6"/>
+        <text x="16" y="22" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">对齐前 · 只看 DUT 端口 · 同一 0.5 ns</text>
+        <g stroke="#efe8d8" fill="none">
+          <line x1="80" y1="36" x2="80" y2="260"/>
+          <line x1="372" y1="36" x2="372" y2="260"/>
+          <line x1="784" y1="36" x2="784" y2="260"/>
+          <line x1="960" y1="36" x2="960" y2="260"/>
+        </g>
+        <rect x="372" y="40" width="412" height="168" fill="#b5471a" fill-opacity="0.08"/>
+        <text x="578" y="58" text-anchor="middle" font-size="11" font-weight="700" fill="#b5471a" font-family="Segoe UI, sans-serif">DUT：WVALID 已 1，wstrb[23] 还在路上</text>
+        <text x="16" y="88" font-size="11" fill="#5c564c" font-family="Consolas, monospace">WVALID DUT</text>
+        <path d="M80 96 H372 V74 H960" fill="none" stroke="#1f4d3a" stroke-width="2"/>
+        <text x="390" y="70" font-size="10" fill="#1f4d3a" font-family="Consolas, monospace">+0.166</text>
+        <text x="16" y="132" font-size="11" fill="#5c564c" font-family="Consolas, monospace">wstrb[23]</text>
+        <path d="M80 140 H784 V118 H960" fill="none" stroke="#8a6a3a" stroke-width="2"/>
+        <text x="800" y="114" font-size="10" fill="#8a6a3a" font-family="Consolas, monospace">+0.400</text>
+        <text x="16" y="176" font-size="11" fill="#5c564c" font-family="Consolas, monospace">wdata[0]</text>
+        <path d="M80 184 H256 V162 H960" fill="none" stroke="#4a5a8a" stroke-width="2"/>
+        <text x="270" y="158" font-size="10" fill="#4a5a8a" font-family="Consolas, monospace">+0.100 可早到</text>
+        <text x="16" y="228" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">数据早于 valid 合法。valid 早于最慢 strobe 不合法——对齐把 WVALID 也抬到 0.400，窗口消失。</text>
+        <text x="16" y="252" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">wdata / wstrb 不抬：保留按 bit 抽的到达差。只把握手线写成组内 max。</text>
+        <text x="80" y="292" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">0</text>
+        <text x="372" y="292" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">0.166</text>
+        <text x="784" y="292" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">0.400 ns</text>
+        <text x="16" y="320" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">0.400 = max(组内所有 bit 的 T_tb)。这次就是 wstrb[23] 的 0.399+1ps，不是 wready 的 0.258。</text>
+      </svg>
+      <p class="cap">橙色区是「valid 已到、最慢 strobe 未到」。对齐后 WVALID 的沿移到 0.400，和最慢 strobe 叠在一起。</p>
+    </div>
+
+    <h3 id="align-after">对齐之后的电路和波形</h3>
+    <pre><code>抽出来：  wready / bvalid = 0.001 ，wvalid = 0.166 ，wstrb[23] = 0.400
+对齐后：  wvalid / wready / wlast / bvalid / bready / bid / bresp = 0.400
+不变：    wdata[i]、wstrb[i] 仍按 bit</code></pre>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 260" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="对齐后电路">
+        <rect width="1040" height="260" fill="#fffcf6"/>
+        <defs>
+          <marker id="al2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#1f4d3a"/></marker>
+        </defs>
+        <text x="16" y="22" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">对齐后 · 握手同一把 0.400 ns 尺子</text>
+        <rect x="16" y="40" width="160" height="196" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="96" y="100" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">VIP</text>
+        <text x="96" y="124" text-anchor="middle" font-size="11" fill="#5c564c">monitor</text>
+        <rect x="208" y="40" width="600" height="196" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="508" y="68" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">delay cell</text>
+        <rect x="232" y="84" width="260" height="52" rx="6" fill="#fffdf8" stroke="#1f4d3a"/>
+        <text x="362" y="106" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">WVALID / WREADY / WLAST</text>
+        <text x="362" y="126" text-anchor="middle" font-size="13" font-weight="700" fill="#1f4d3a" font-family="Consolas, monospace">0.400 ns</text>
+        <rect x="524" y="84" width="260" height="52" rx="6" fill="#fffdf8" stroke="#1f4d3a"/>
+        <text x="654" y="106" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">BVALID / BREADY / BID</text>
+        <text x="654" y="126" text-anchor="middle" font-size="13" font-weight="700" fill="#1f4d3a" font-family="Consolas, monospace">0.400 ns</text>
+        <rect x="232" y="152" width="552" height="64" rx="6" fill="#fff6e8" stroke="#8a6a3a"/>
+        <text x="508" y="178" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">wdata / wstrb 仍按 bit（可早于 WVALID 到 DUT）</text>
+        <text x="508" y="200" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Consolas, monospace">0.086…0.286 / 0.001…0.400</text>
+        <rect x="840" y="40" width="184" height="196" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="932" y="100" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">DUT</text>
+        <text x="932" y="124" text-anchor="middle" font-size="11" fill="#5c564c">SDF 内部不变</text>
+        <path d="M176 90 H208" fill="none" stroke="#1f4d3a" stroke-width="1.5" marker-end="url(#al2)"/>
+        <path d="M808 90 H840" fill="none" stroke="#1f4d3a" stroke-width="1.5" marker-end="url(#al2)"/>
+      </svg>
+      <p class="cap">相对关系平移 0.4 ns。VIP 的 W→B 顺序和 DUT 内部一致；DUT 的 valid 不再早于最慢 strobe。</p>
+    </div>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 360" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="对齐后波形">
+        <rect width="1040" height="360" fill="#fffcf6"/>
+        <text x="16" y="22" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">对齐后 · 上 VIP · 下 DUT · 0.5 ns</text>
+        <g stroke="#efe8d8" fill="none">
+          <line x1="80" y1="36" x2="80" y2="300"/>
+          <line x1="784" y1="36" x2="784" y2="300"/>
+          <line x1="960" y1="36" x2="960" y2="300"/>
+        </g>
+        <rect x="784" y="40" width="176" height="250" fill="#1f4d3a" fill-opacity="0.08"/>
+        <text x="872" y="58" text-anchor="middle" font-size="11" font-weight="700" fill="#1f4d3a" font-family="Segoe UI, sans-serif">同延时到达</text>
+        <text x="16" y="80" font-size="11" fill="#5c564c" font-family="Consolas, monospace">WVALID VIP</text>
+        <path d="M80 88 V66 H960" fill="none" stroke="#1f4d3a" stroke-width="2"/>
+        <text x="16" y="116" font-size="11" fill="#5c564c" font-family="Consolas, monospace">BVALID VIP</text>
+        <path d="M80 124 H784 V102 H960" fill="none" stroke="#b5471a" stroke-width="2.2"/>
+        <text x="16" y="160" font-size="11" fill="#5c564c" font-family="Consolas, monospace">WVALID DUT</text>
+        <path d="M80 168 H784 V146 H960" fill="none" stroke="#1f4d3a" stroke-width="2" stroke-dasharray="6 3"/>
+        <text x="16" y="196" font-size="11" fill="#5c564c" font-family="Consolas, monospace">wstrb[23]</text>
+        <path d="M80 204 H784 V182 H960" fill="none" stroke="#8a6a3a" stroke-width="2"/>
+        <text x="16" y="232" font-size="11" fill="#5c564c" font-family="Consolas, monospace">BREADY DUT</text>
+        <path d="M80 240 H784 V218 H960" fill="none" stroke="#4a5a8a" stroke-width="2" stroke-dasharray="6 3"/>
+        <text x="16" y="280" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">VIP：BVALID 不再出现在 1 ps，和 DUT 看到的 WVALID / strobe 叠在 0.400。没有违规窗，也没有 strobe 迟到窗。</text>
+        <text x="80" y="320" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">0</text>
+        <text x="784" y="320" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">0.400 ns</text>
+        <text x="960" y="320" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">0.500</text>
+      </svg>
+      <p class="cap">test 03 对齐后 UVM_ERROR 从非 0 变成 0。完整报错日志见下面的特殊案例。</p>
+    </div>
+    <table>
+      <thead><tr><th>问</th><th>答</th></tr></thead>
+      <tbody>
+        <tr><td>0.400 是 SDF 总和吗？</td><td>不是 wready 的总和。是组内 max，来自 <code>s_wstrb[23]</code> 的 Tpin2d+1 ps。</td></tr>
+        <tr><td>为什么不按每根握手自己的 SDF？</td><td>出向自己的 SDF 已经在 DUT 里。再按自己的数垫，VIP 侧相对顺序会拧；入向自己的数会让 valid 早于最慢 strobe。</td></tr>
+        <tr><td>为什么不把 wdata 也写成 0.400？</td><td>数据允许比 valid 早到。抬数据就把按 bit 抽的意义抹掉。</td></tr>
+        <tr><td>AR / R 呢？</td><td>同一规则，当前对齐到 0.225 ns。AW 是 0.316。APB 是 0.220。</td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="case">特殊案例：BVALID 出现在 WVALID 握手之前</h2>
+    <div class="jump">
+      <a href="#case-why">什么问题</a>
+      <a href="#case-ckt">电路</a>
+      <a href="#case-wave">失败波形</a>
+      <a href="#case-fix">对齐之后</a>
+    </div>
+    <p>机制和波形先看 <a href="#align">为什么要对齐</a>。本节是第一次 gate-smoke 的报错日志。</p>
+    <p>按 bit 抽完 delay 后第一次跑 <code>llc_test_03_sector1_fill</code>，功能点 VP03 已经比过数据（<code>sector1 on-demand fill PASS</code>），但 VIP monitor 在 174 ns 起连续报错，make 把 UVM_ERROR 当成失败。把 W/B 握手抬到通道 max（0.400 ns）之后，同一条 test <code>UVM_ERROR : 0</code>。01–05 全过。</p>
+    <p>这不是网表把 B 发早了，也不是 AXI slave RTL 违例。DUT 内部（SDF 已反标）仍然是先看到 W、再打 B。<strong>VIP 采样点在 delay cell 外侧</strong>，入向 / 出向 delay 不对称时，monitor 看到的先后和芯片里的先后不是同一件事。</p>
+    <div class="ok">结论：<strong>解决了。</strong> 对齐后 test 03 为 VP03 PASS、<code>UVM_ERROR : 0</code>，日志里不再出现下面两条。问题在 TB 边界，不在 DUT 协议。</div>
+
+    <h3 id="case-why">报了什么</h3>
+    <pre><code>UVM_ERROR ... svt_axi_base_master_common.svp(13982) @ 174000:
+  [sample()] BVALID asserted before WVALID/WREADY
+
+UVM_ERROR ... [register_fail:AMBA:AXI3:bvalid_interrupted_check] @ 176000 … 224000
+  Monitor Check for BVALID held steady until BREADY is asserted
+  ARM IHI 0022H  §A3.3.1 Dependencies between channel handshake signals</code></pre>
+    <p>第一次抽取、尚未对齐时，monitor 那一侧的 TB delay 是：</p>
+    <table>
+      <thead><tr><th>信号</th><th>方向</th><th>抽出来的 T_tb</th><th>monitor 什么时候看见沿</th></tr></thead>
+      <tbody>
+        <tr><td><code>s_wvalid</code></td><td>VIP → DUT</td><td>0.166 ns（Tpin2d+1 ps，终点 <code>req0_reg_addr__21_/D</code>）</td><td>VIP 自己驱动，<strong>立刻</strong>看见；DUT 要再等 0.166 ns</td></tr>
+        <tr><td><code>s_wdata[]</code></td><td>VIP → DUT</td><td>0.086–0.286 ns，各 bit 不同</td><td>同上，立刻；数据允许比 WVALID 先到 DUT</td></tr>
+        <tr><td><code>s_wready</code></td><td>DUT → VIP</td><td>0.001 ns（输出不重复 Q→port）</td><td>DUT 拉高后 1 ps</td></tr>
+        <tr><td><code>s_bvalid</code></td><td>DUT → VIP</td><td><strong>0.001 ns</strong>（终点 <code>u_slv/b_v_reg/Q</code>）</td><td>DUT 拉高后 1 ps</td></tr>
+        <tr><td><code>s_bready</code></td><td>VIP → DUT</td><td>0.032 ns（Tpin2d+1 ps，终点 <code>b_v_reg/D</code>）</td><td>VIP 立刻看见自己的 BREADY；DUT 晚 32 ps</td></tr>
+      </tbody>
+    </table>
+    <p>Delay cell 是单向的：<strong>入向只推迟 DUT 看见的沿，不推迟 monitor；出向只推迟 monitor 看见的 DUT 输出。</strong> 统一 0.6 ns 时所有出向一样晚，相对顺序不变，所以 RTL / 第一次后仿看不出来。</p>
+    <p>时间线：</p>
+    <ol>
+      <li>VIP 在时钟沿拉高 <code>WVALID</code>。DUT 要再等 ~0.17 ns 才看到。</li>
+      <li>DUT 内部把写做完，拉高 <code>BVALID</code>（以及可能的 <code>WREADY</code>）。</li>
+      <li><code>BVALID</code> 回 VIP 几乎只有 1 ps。VIP 这边 <code>WVALID &amp; WREADY</code> 握手还没在自己的采样点上结束，就先看到 B → <strong>BVALID asserted before WVALID/WREADY</strong>。</li>
+      <li><code>BVALID</code>（1 ps）和 <code>BREADY</code>（0.032 ns）错开：DUT 按自己看到的 BREADY 撤 B，VIP 看成 BVALID 在握手完成前就掉 → <strong>bvalid_interrupted</strong>，从 176 ns 起每隔 2 ns 报一次。</li>
+    </ol>
+
+    <h3 id="case-ckt">电路：谁在哪一侧采样</h3>
+    <p><code>tb_top</code> 里 VIP 的 <code>s_*</code> 和 DUT 的 <code>dut_s_*</code> 之间是 <code>llc_dut_io_delay</code>。clk 直通。Monitor 绑在 <code>axi_if.master_if[0]</code>，就是下图最左边——delay cell <strong>外侧</strong>。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 500" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="VIP、delay cell、DUT 与采样点">
+        <rect width="1040" height="500" fill="#fffcf6"/>
+        <defs>
+          <marker id="ck1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#1c1915"/></marker>
+          <marker id="ck1r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#b5471a"/></marker>
+        </defs>
+        <text x="20" y="26" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">后仿 TB 电路 · 第一次按 bit 抽完、握手尚未对齐</text>
+
+        <rect x="16" y="42" width="220" height="440" rx="10" fill="#f7edd8" stroke="#8a6a3a" stroke-width="1.6"/>
+        <text x="126" y="70" text-anchor="middle" font-size="15" font-weight="700" font-family="Segoe UI, sans-serif">VIP Master[0]</text>
+        <text x="126" y="90" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">svt_axi</text>
+        <rect x="36" y="106" width="180" height="56" rx="6" fill="#fff6e8" stroke="#b5471a"/>
+        <text x="126" y="128" text-anchor="middle" font-size="12" font-weight="700" fill="#b5471a" font-family="Segoe UI, sans-serif">monitor 采样点</text>
+        <text x="126" y="148" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">axi_if.master_if[0]</text>
+        <text x="126" y="190" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">驱动 WVALID / WDATA</text>
+        <text x="126" y="210" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">驱动 BREADY</text>
+        <text x="126" y="238" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">采样 WREADY</text>
+        <text x="126" y="258" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">采样 BVALID / BID</text>
+        <text x="126" y="430" text-anchor="middle" font-size="11" fill="#8a6a3a" font-family="Segoe UI, sans-serif">检查发生在这里</text>
+        <text x="126" y="450" text-anchor="middle" font-size="11" fill="#8a6a3a" font-family="Consolas, monospace">不是 llc_top 端口</text>
+
+        <rect x="268" y="42" width="360" height="440" rx="10" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="448" y="70" text-anchor="middle" font-size="15" font-weight="700" font-family="Segoe UI, sans-serif">llc_dut_io_delay</text>
+        <text x="448" y="90" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">assign #(DELAYS[i]) z[i] = d[i]</text>
+
+        <rect x="292" y="108" width="312" height="64" rx="6" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="448" y="132" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">WVALID 入向缓冲</text>
+        <text x="448" y="154" text-anchor="middle" font-size="13" fill="#b5471a" font-family="Consolas, monospace">#0.166 ns · VIP→DUT</text>
+
+        <rect x="292" y="182" width="312" height="52" rx="6" fill="#fffdf8" stroke="#8a6a3a"/>
+        <text x="448" y="204" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">WDATA[255:0] 入向</text>
+        <text x="448" y="224" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Consolas, monospace">0.086 … 0.286 ns 各 bit 不同</text>
+
+        <rect x="292" y="244" width="312" height="64" rx="6" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="448" y="268" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">BVALID 出向缓冲</text>
+        <text x="448" y="290" text-anchor="middle" font-size="13" fill="#b5471a" font-family="Consolas, monospace">#0.001 ns · DUT→VIP</text>
+
+        <rect x="292" y="318" width="312" height="64" rx="6" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="448" y="342" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">BREADY 入向缓冲</text>
+        <text x="448" y="364" text-anchor="middle" font-size="13" fill="#b5471a" font-family="Consolas, monospace">#0.032 ns · VIP→DUT</text>
+
+        <rect x="292" y="396" width="312" height="28" rx="6" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="448" y="415" text-anchor="middle" font-size="11" font-family="Consolas, monospace">clk 直通 · 0 ns</text>
+        <text x="448" y="456" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">WREADY 出向同样只垫了 1 ps</text>
+
+        <rect x="660" y="42" width="360" height="440" rx="10" fill="#f8e6dc" stroke="#b5471a" stroke-width="1.6"/>
+        <text x="840" y="70" text-anchor="middle" font-size="15" font-weight="700" font-family="Segoe UI, sans-serif">DUT llc_top</text>
+        <text x="840" y="90" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">$sdf_annotate MAXIMUM</text>
+        <rect x="684" y="108" width="312" height="88" rx="6" fill="#fff6e8" stroke="#8a6a3a"/>
+        <text x="840" y="136" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">AXI slave 写通道</text>
+        <text x="840" y="158" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">先看到延迟后的 WVALID</text>
+        <text x="840" y="178" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">内部顺序：W 握手 → 填/写 → B</text>
+        <rect x="684" y="212" width="312" height="88" rx="6" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="840" y="240" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">B 通道寄存器</text>
+        <text x="840" y="262" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">u_slv/b_v_reg Q → BVALID</text>
+        <text x="840" y="282" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">SDF 已含 clk→Q 和线延</text>
+        <text x="840" y="360" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">芯片里的因果是对的。</text>
+        <text x="840" y="382" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">VIP 用左边那套被 delay</text>
+        <text x="840" y="404" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">拧过的时间去判握手。</text>
+
+        <path d="M236 140 H292" stroke="#1c1915" stroke-width="1.6" marker-end="url(#ck1)"/>
+        <path d="M604 140 H684" stroke="#1c1915" stroke-width="1.6" marker-end="url(#ck1)"/>
+        <path d="M684 256 H604" stroke="#b5471a" stroke-width="1.8" marker-end="url(#ck1r)"/>
+        <path d="M292 276 H236" stroke="#b5471a" stroke-width="1.8" marker-end="url(#ck1r)"/>
+        <text x="620" y="132" font-size="10" fill="#5c564c" font-family="Consolas, monospace">W→</text>
+        <text x="612" y="246" font-size="10" fill="#b5471a" font-family="Consolas, monospace">←B ≈0</text>
+      </svg>
+      <p class="cap">红色回箭头是 BVALID：芯片外只垫了 1 ps。黑色去箭头是 WVALID：要走 0.166 ns 才进 DUT。Monitor 只看见最左一列。</p>
+    </div>
+
+    <h3>电路：delay cell 内部</h3>
+    <p>每个端口 bit 一颗单向延迟，不是时钟门。Verilog 就是惯性延迟赋值：</p>
+    <pre><code>// llc_io_delay.sv
+assign #(DELAYS[i]) z[i] = d[i];
+
+// llc_dut_io_delay.sv · W / B 四根握手
+llc_io_delay #(.DELAYS(LLC_DLY_s_wvalid)) u_s_wvalid (.d(s_wvalid),      .z(dut_s_wvalid));
+llc_io_delay #(.DELAYS(LLC_DLY_s_wready)) u_s_wready (.d(dut_s_wready),  .z(s_wready));
+llc_io_delay #(.DELAYS(LLC_DLY_s_bvalid)) u_s_bvalid (.d(dut_s_bvalid),  .z(s_bvalid));
+llc_io_delay #(.DELAYS(LLC_DLY_s_bready)) u_s_bready (.d(s_bready),      .z(dut_s_bready));</code></pre>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 360" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="delay cell 缓冲电路">
+        <rect width="1040" height="360" fill="#fffcf6"/>
+        <defs>
+          <marker id="ck2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#1c1915"/></marker>
+        </defs>
+        <text x="16" y="24" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">未对齐 · 三颗握手缓冲（wdata 仍 per-bit，图上省略）</text>
+
+        <text x="70" y="70" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">VIP 网</text>
+        <text x="970" y="70" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">DUT 端口</text>
+
+        <text x="70" y="118" text-anchor="middle" font-size="11" font-family="Consolas, monospace">s_wvalid</text>
+        <path d="M130 114 H280" stroke="#1c1915" stroke-width="1.6" marker-end="url(#ck2)"/>
+        <path d="M280 96 h70 l24 18 l-24 18 h-70 z" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="327" y="118" text-anchor="middle" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">#0.166</text>
+        <path d="M374 114 H900" stroke="#1c1915" stroke-width="1.6" marker-end="url(#ck2)"/>
+        <text x="970" y="118" text-anchor="middle" font-size="11" font-family="Consolas, monospace">dut_s_wvalid</text>
+
+        <text x="70" y="188" text-anchor="middle" font-size="11" font-family="Consolas, monospace">s_bvalid</text>
+        <path d="M900 184 H760" stroke="#1c1915" stroke-width="1.6" marker-end="url(#ck2)"/>
+        <path d="M760 166 h-70 l-24 18 l24 18 h70 z" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="713" y="188" text-anchor="middle" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">#0.001</text>
+        <path d="M666 184 H130" stroke="#1c1915" stroke-width="1.6" marker-end="url(#ck2)"/>
+        <text x="970" y="188" text-anchor="middle" font-size="11" font-family="Consolas, monospace">dut_s_bvalid</text>
+        <text x="448" y="158" text-anchor="middle" font-size="11" fill="#b5471a" font-family="Segoe UI, sans-serif">出向几乎不垫 → monitor 先看到 B</text>
+
+        <text x="70" y="258" text-anchor="middle" font-size="11" font-family="Consolas, monospace">s_bready</text>
+        <path d="M130 254 H280" stroke="#1c1915" stroke-width="1.6" marker-end="url(#ck2)"/>
+        <path d="M280 236 h70 l24 18 l-24 18 h-70 z" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="327" y="258" text-anchor="middle" font-size="11" font-weight="700" fill="#b5471a" font-family="Consolas, monospace">#0.032</text>
+        <path d="M374 254 H900" stroke="#1c1915" stroke-width="1.6" marker-end="url(#ck2)"/>
+        <text x="970" y="258" text-anchor="middle" font-size="11" font-family="Consolas, monospace">dut_s_bready</text>
+
+        <text x="16" y="310" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">缓冲三角形的尖朝信号流向。BVALID 和 BREADY 方向相反、延迟差 31 ps，这就是 interrupted 的几何来源。</text>
+        <text x="16" y="332" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">monitor 接在左侧网：它看见的 WVALID / BREADY 是无垫的，看见的 BVALID / WREADY 是垫过的。</text>
+      </svg>
+      <p class="cap">同一模块、四次例化。数字来自第一次抽取（对齐前）。</p>
+    </div>
+
+    <h3 id="case-wave">波形 ① · 放大到 0.5 ns：B 比 W 握手更早</h3>
+    <p>周期 2.00 ns，但竞赛发生在一个时钟沿之后的几百 ps。下面横轴 0→0.5 ns。T = 日志里的 174 ns 沿。VIP 侧 WVALID 立刻为 1，WREADY 仍为 0；BVALID 1 ps 就到。DUT 侧要到 0.166 ns 才看见 WVALID，内部仍是先 W 后 B。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 520" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="0.5ns 放大失败波形">
+        <rect width="1040" height="520" fill="#fffcf6"/>
+        <text x="16" y="22" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">未对齐 · 沿后 0.5 ns · 竖线标 0 / 1 ps / 0.032 / 0.166 / 0.400</text>
+        <g stroke="#efe8d8">
+          <line x1="80" y1="36" x2="80" y2="455"/>
+          <line x1="82" y1="36" x2="82" y2="455"/>
+          <line x1="136" y1="36" x2="136" y2="455"/>
+          <line x1="372" y1="36" x2="372" y2="455"/>
+          <line x1="784" y1="36" x2="784" y2="455"/>
+          <line x1="960" y1="36" x2="960" y2="455"/>
+        </g>
+        <line x1="372" y1="36" x2="372" y2="455" stroke="#b5471a" stroke-dasharray="4 3" stroke-width="1.2"/>
+        <rect x="82" y="40" width="290" height="268" fill="#b5471a" fill-opacity="0.08"/>
+        <text x="227" y="58" text-anchor="middle" font-size="11" font-weight="700" fill="#b5471a" font-family="Segoe UI, sans-serif">VIP 违规窗：WVALID=1 · WREADY=0 · BVALID=1</text>
+
+        <text x="16" y="88" font-size="11" fill="#5c564c" font-family="Consolas, monospace">clk</text>
+        <path d="M80 96 V70 H140 V96 H960" fill="none" stroke="#1c1915" stroke-width="1.5"/>
+
+        <text x="16" y="124" font-size="11" fill="#5c564c" font-family="Consolas, monospace">WVALID VIP</text>
+        <path d="M80 132 V110 H960" fill="none" stroke="#1f4d3a" stroke-width="2"/>
+        <text x="150" y="106" font-size="10" fill="#1f4d3a" font-family="Consolas, monospace">沿上立刻为 1</text>
+
+        <text x="16" y="160" font-size="11" fill="#5c564c" font-family="Consolas, monospace">WVALID DUT</text>
+        <path d="M80 168 H372 V146 H960" fill="none" stroke="#1f4d3a" stroke-width="2" stroke-dasharray="6 3"/>
+        <text x="390" y="142" font-size="10" fill="#1f4d3a" font-family="Consolas, monospace">+0.166 ns 才到</text>
+
+        <text x="16" y="196" font-size="11" fill="#5c564c" font-family="Consolas, monospace">WREADY VIP</text>
+        <path d="M80 204 H960" fill="none" stroke="#4a5a8a" stroke-width="2"/>
+        <text x="150" y="198" font-size="10" fill="#4a5a8a" font-family="Consolas, monospace">这 0.5 ns 内仍为 0</text>
+
+        <text x="16" y="232" font-size="11" fill="#5c564c" font-family="Consolas, monospace">BVALID DUT</text>
+        <path d="M80 218 H960" fill="none" stroke="#b5471a" stroke-width="2" stroke-dasharray="6 3"/>
+        <text x="400" y="214" font-size="10" fill="#b5471a" font-family="Consolas, monospace">芯片已拉高（写在内部已完成）</text>
+
+        <text x="16" y="268" font-size="11" fill="#5c564c" font-family="Consolas, monospace">BVALID VIP</text>
+        <path d="M80 276 H82 V254 H960" fill="none" stroke="#b5471a" stroke-width="2.2"/>
+        <text x="150" y="250" font-size="10" fill="#b5471a" font-family="Consolas, monospace">+1 ps 就到 monitor</text>
+
+        <text x="16" y="316" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">虚线 = DUT 端口，实线 = VIP / monitor。sample() 在 VIP 实线上做：174 ns 这一沿看到 B 已经 1、W 握手还没有。</text>
+        <text x="16" y="338" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">ARM §A3.3.1：B 握手不得早于该笔写的 WVALID/WREADY。Monitor 并不知道 DUT 里 W 已经做过。</text>
+
+        <text x="80" y="478" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">0</text>
+        <text x="136" y="478" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">0.032</text>
+        <text x="372" y="478" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">0.166</text>
+        <text x="784" y="478" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">0.400</text>
+        <text x="960" y="478" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">0.500 ns</text>
+        <text x="80" y="498" text-anchor="middle" font-size="10" fill="#8a8173" font-family="Segoe UI, sans-serif">时钟沿</text>
+      </svg>
+      <p class="cap">橙色区就是 174 ns 那条 UVM_ERROR 的几何意义。2 ns 格子上 0.166 ns 只占一格的 8%，不放大看不出来。</p>
+    </div>
+
+    <h3>波形 ② · BVALID 在 BREADY 之前被打断</h3>
+    <p>同一套不对称 delay。AXI 要求：BVALID 一旦拉高，必须保持到 BREADY 为 1。VIP 沿上改 BREADY，DUT 0.032 ns 才看见；DUT 按自己看到的 BREADY 撤 BVALID；BVALID 回 VIP 只有 1 ps。Monitor 在沿上采到的还是「BVALID=1、BREADY=0」，几十 ps 后 BVALID 已经掉——看成毛刺。日志从 176 ns 起到测试结束，每隔 2 ns 报一次。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 380" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="BVALID interrupted 放大波形">
+        <rect width="1040" height="380" fill="#fffcf6"/>
+        <text x="16" y="22" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">未对齐 · 同一 0.5 ns 窗 · BVALID Δ=1 ps，BREADY Δ=0.032 ns</text>
+        <g stroke="#efe8d8">
+          <line x1="80" y1="36" x2="80" y2="300"/>
+          <line x1="136" y1="36" x2="136" y2="300"/>
+          <line x1="372" y1="36" x2="372" y2="300"/>
+          <line x1="784" y1="36" x2="784" y2="300"/>
+          <line x1="960" y1="36" x2="960" y2="300"/>
+        </g>
+        <rect x="80" y="44" width="56" height="200" fill="#b5471a" fill-opacity="0.10"/>
+        <text x="108" y="62" text-anchor="middle" font-size="10" font-weight="700" fill="#b5471a" font-family="Segoe UI, sans-serif">毛刺</text>
+
+        <text x="16" y="96" font-size="11" fill="#5c564c" font-family="Consolas, monospace">clk</text>
+        <path d="M80 104 V78 H140 V104 H960" fill="none" stroke="#1c1915" stroke-width="1.5"/>
+
+        <text x="16" y="136" font-size="11" fill="#5c564c" font-family="Consolas, monospace">BREADY VIP</text>
+        <path d="M80 144 V122 H960" fill="none" stroke="#4a5a8a" stroke-width="2"/>
+        <text x="200" y="118" font-size="10" fill="#4a5a8a" font-family="Consolas, monospace">VIP 沿上拉高（monitor 立刻看见）</text>
+
+        <text x="16" y="176" font-size="11" fill="#5c564c" font-family="Consolas, monospace">BREADY DUT</text>
+        <path d="M80 184 H136 V162 H960" fill="none" stroke="#4a5a8a" stroke-width="2" stroke-dasharray="6 3"/>
+        <text x="150" y="158" font-size="10" fill="#4a5a8a" font-family="Consolas, monospace">+0.032 ns</text>
+
+        <text x="16" y="216" font-size="11" fill="#5c564c" font-family="Consolas, monospace">BVALID DUT</text>
+        <path d="M80 202 H136 V224 H960" fill="none" stroke="#b5471a" stroke-width="2" stroke-dasharray="6 3"/>
+        <text x="200" y="246" font-size="10" fill="#b5471a" font-family="Consolas, monospace">DUT 看见 BREADY 后撤 B</text>
+
+        <text x="16" y="268" font-size="11" fill="#5c564c" font-family="Consolas, monospace">BVALID VIP</text>
+        <path d="M80 254 H82 V276 H138 V254" fill="none" stroke="#b5471a" stroke-width="2.2"/>
+        <path d="M138 276 H960" fill="none" stroke="#b5471a" stroke-width="2.2"/>
+        <text x="200" y="272" font-size="10" fill="#b5471a" font-family="Consolas, monospace">monitor：亮一截就掉</text>
+
+        <text x="16" y="318" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">沿上采样：BVALID=1 且 BREADY 对 monitor 而言尚未形成「已握手」。随后 BVALID 掉下去，于是 interrupted。</text>
+        <text x="80" y="350" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">0</text>
+        <text x="136" y="350" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">0.032</text>
+        <text x="372" y="350" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">0.166</text>
+        <text x="784" y="350" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">0.400 ns</text>
+      </svg>
+      <p class="cap">功能 scoreboard 仍可能 PASS：数据已经进 cache。失败的是 VIP 协议监视，不是 VP03 的数据比较。</p>
+    </div>
+
+    <h3>波形 ③ · 2 ns 格子上看 test 03</h3>
+    <p>同一件事放到时钟格子上。VIP 上半、DUT 下半。注意 VIP 的 WREADY 在违规窗里保持 0（上一版图画成提前拉高，那是错的）。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 500" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="2ns 格子失败波形">
+        <rect width="1040" height="500" fill="#fffcf6"/>
+        <text x="16" y="22" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">未对齐 · VIP（上）对照 DUT（下）· 格子 2 ns · 174 ns 附近</text>
+        <g stroke="#efe8d8" stroke-width="1">
+          <line x1="160" y1="36" x2="160" y2="455"/>
+          <line x1="340" y1="36" x2="340" y2="455"/>
+          <line x1="520" y1="36" x2="520" y2="455"/>
+          <line x1="700" y1="36" x2="700" y2="455"/>
+          <line x1="880" y1="36" x2="880" y2="455"/>
+        </g>
+        <text x="16" y="54" font-size="12" font-weight="700" fill="#8a6a3a" font-family="Segoe UI, sans-serif">VIP 侧（monitor）</text>
+        <text x="16" y="84" font-size="11" fill="#5c564c" font-family="Consolas, monospace">clk</text>
+        <path d="M160 96 V70 H250 V96 H340 V70 H430 V96 H520 V70 H610 V96 H700 V70 H790 V96 H880 V70 H970" fill="none" stroke="#1c1915" stroke-width="1.5"/>
+
+        <text x="16" y="124" font-size="11" fill="#5c564c" font-family="Consolas, monospace">WVALID</text>
+        <path d="M160 136 V114 H970" fill="none" stroke="#1f4d3a" stroke-width="2"/>
+
+        <text x="16" y="164" font-size="11" fill="#5c564c" font-family="Consolas, monospace">WREADY</text>
+        <path d="M160 176 H970" fill="none" stroke="#4a5a8a" stroke-width="2"/>
+        <text x="200" y="172" font-size="10" fill="#4a5a8a" font-family="Consolas, monospace">仍为 0（DUT 还没在 VIP 侧完成 W 握手）</text>
+
+        <text x="16" y="204" font-size="11" fill="#5c564c" font-family="Consolas, monospace">BVALID</text>
+        <path d="M160 216 H161 V194 H340 V216 H341 V194 H520 V216 H521 V194 H700 V216 H701 V194 H880 V216 H970" fill="none" stroke="#b5471a" stroke-width="2.2"/>
+
+        <rect x="160" y="110" width="28" height="110" fill="#b5471a" fill-opacity="0.12" stroke="#b5471a" stroke-dasharray="3 2"/>
+        <text x="200" y="248" font-size="11" fill="#b5471a" font-family="Segoe UI, PingFang SC, sans-serif">沿上：WVALID=1，WREADY=0，BVALID 已 1 → sample() 报错</text>
+        <text x="200" y="266" font-size="11" fill="#b5471a" font-family="Segoe UI, PingFang SC, sans-serif">随后每拍 BVALID 只亮一截：bvalid_interrupted_check × 时钟次数</text>
+
+        <line x1="16" y1="280" x2="1020" y2="280" stroke="#ddd4c4"/>
+        <text x="16" y="302" font-size="12" font-weight="700" fill="#1f4d3a" font-family="Segoe UI, sans-serif">DUT 端口（delay 之后）</text>
+        <text x="16" y="330" font-size="11" fill="#5c564c" font-family="Consolas, monospace">WVALID</text>
+        <path d="M160 342 H175 V320 H970" fill="none" stroke="#1f4d3a" stroke-width="2"/>
+        <text x="186" y="316" font-size="10" fill="#1f4d3a" font-family="Consolas, monospace">+0.166 ns</text>
+        <text x="16" y="370" font-size="11" fill="#5c564c" font-family="Consolas, monospace">WREADY</text>
+        <path d="M160 382 H340 V360 H970" fill="none" stroke="#4a5a8a" stroke-width="2"/>
+        <text x="360" y="356" font-size="10" fill="#4a5a8a" font-family="Consolas, monospace">采到 W 之后才拉</text>
+        <text x="16" y="410" font-size="11" fill="#5c564c" font-family="Consolas, monospace">BVALID</text>
+        <path d="M160 422 H340 V400 H520 V422 H700 V400 H880 V422 H970" fill="none" stroke="#b5471a" stroke-width="2.2"/>
+        <text x="360" y="396" font-size="10" fill="#b5471a" font-family="Consolas, monospace">芯片里仍是 W 之后才有 B</text>
+        <text x="16" y="456" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">DUT 下半截顺序合法。VIP 上半截把「还在路上的 W」和「几乎无垫的 B」放在同一时刻比较。</text>
+        <text x="160" y="488" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">T</text>
+        <text x="340" y="488" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">T+2</text>
+        <text x="520" y="488" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">T+4</text>
+        <text x="700" y="488" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">T+6 ns</text>
+      </svg>
+      <p class="cap">BVALID 在 VIP 侧每个周期只剩一截窄脉冲，对应日志 176、178、180… ns。</p>
+    </div>
+
+    <h3 id="case-fix">对齐之后的电路和波形</h3>
+    <p>脚本把 W 通道（wdata / wstrb 除外）和 B 通道的 valid/ready/last/id/resp 全部抬到这对通道的 max。max 来自该组里最慢的 bit（本次是 <code>s_wstrb[23]</code> 的 0.400 ns），再应用到握手线。数据总线保持 per-bit。</p>
+    <pre><code>LLC_DLY_s_wvalid / s_wready / s_wlast = 0.400 ns
+LLC_DLY_s_bvalid / s_bready / s_bid / s_bresp = 0.400 ns
+LLC_DLY_s_wdata[i] 仍是 0.086 … 0.286   // 数据可以比 WVALID 先到 DUT</code></pre>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="对齐后 delay 电路">
+        <rect width="1040" height="300" fill="#fffcf6"/>
+        <defs>
+          <marker id="ck3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#1f4d3a"/></marker>
+        </defs>
+        <text x="16" y="24" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">对齐后 · W 与 B 握手同一把尺子 0.400 ns</text>
+        <rect x="20" y="44" width="180" height="232" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="110" y="88" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">VIP</text>
+        <text x="110" y="112" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">monitor</text>
+        <text x="110" y="200" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">采样点不变</text>
+        <rect x="240" y="44" width="560" height="232" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="520" y="74" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">delay cell · 握手同延时</text>
+        <rect x="268" y="92" width="230" height="56" rx="6" fill="#fffdf8" stroke="#1f4d3a"/>
+        <text x="383" y="116" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">WVALID / WREADY / WLAST</text>
+        <text x="383" y="136" text-anchor="middle" font-size="13" font-weight="700" fill="#1f4d3a" font-family="Consolas, monospace">0.400 ns</text>
+        <rect x="542" y="92" width="230" height="56" rx="6" fill="#fffdf8" stroke="#1f4d3a"/>
+        <text x="657" y="116" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">BVALID / BREADY / BID</text>
+        <text x="657" y="136" text-anchor="middle" font-size="13" font-weight="700" fill="#1f4d3a" font-family="Consolas, monospace">0.400 ns</text>
+        <rect x="268" y="164" width="504" height="88" rx="6" fill="#fff6e8" stroke="#8a6a3a"/>
+        <text x="520" y="192" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">WDATA 仍按 bit（可早于 WVALID 到达 DUT）</text>
+        <text x="520" y="214" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Consolas, monospace">0.086 … 0.286 ns · 110 个值</text>
+        <text x="520" y="236" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">wdata 不进握手对齐，否则就把这次按 bit 抽的意义抹掉</text>
+        <rect x="840" y="44" width="180" height="232" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="930" y="88" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">DUT</text>
+        <text x="930" y="112" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">SDF 内部不变</text>
+        <path d="M200 100 H240" stroke="#1f4d3a" stroke-width="1.5" marker-end="url(#ck3)"/>
+        <path d="M800 100 H840" stroke="#1f4d3a" stroke-width="1.5" marker-end="url(#ck3)"/>
+      </svg>
+      <p class="cap">出向 BVALID 和 WREADY 现在晚同样多，monitor 看到的 W→B 顺序回到 DUT 内部的顺序。BREADY 入向也是 0.400 ns，BVALID 不会在 VIP 侧提前掉。</p>
+    </div>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 420" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="对齐后 0.5ns 波形">
+        <rect width="1040" height="420" fill="#fffcf6"/>
+        <text x="16" y="22" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">对齐后 · 沿后 0.5 ns · 握手一起晚 0.400 ns</text>
+        <g stroke="#efe8d8">
+          <line x1="80" y1="36" x2="80" y2="340"/>
+          <line x1="372" y1="36" x2="372" y2="340"/>
+          <line x1="784" y1="36" x2="784" y2="340"/>
+          <line x1="960" y1="36" x2="960" y2="340"/>
+        </g>
+        <rect x="784" y="44" width="176" height="250" fill="#1f4d3a" fill-opacity="0.08"/>
+        <text x="872" y="62" text-anchor="middle" font-size="11" font-weight="700" fill="#1f4d3a" font-family="Segoe UI, sans-serif">同延时到达</text>
+
+        <text x="16" y="92" font-size="11" fill="#5c564c" font-family="Consolas, monospace">WVALID VIP</text>
+        <path d="M80 100 V78 H960" fill="none" stroke="#1f4d3a" stroke-width="2"/>
+        <text x="140" y="74" font-size="10" fill="#1f4d3a" font-family="Consolas, monospace">monitor 仍立刻看见自己的驱动</text>
+
+        <text x="16" y="132" font-size="11" fill="#5c564c" font-family="Consolas, monospace">WVALID DUT</text>
+        <path d="M80 140 H784 V118 H960" fill="none" stroke="#1f4d3a" stroke-width="2" stroke-dasharray="6 3"/>
+        <text x="800" y="114" font-size="10" fill="#1f4d3a" font-family="Consolas, monospace">+0.400</text>
+
+        <text x="16" y="172" font-size="11" fill="#5c564c" font-family="Consolas, monospace">BVALID DUT</text>
+        <path d="M80 180 H784 V158 H960" fill="none" stroke="#b5471a" stroke-width="2" stroke-dasharray="6 3"/>
+
+        <text x="16" y="212" font-size="11" fill="#5c564c" font-family="Consolas, monospace">BVALID VIP</text>
+        <path d="M80 220 H784 V198 H960" fill="none" stroke="#b5471a" stroke-width="2.2"/>
+        <text x="600" y="194" font-size="10" fill="#b5471a" font-family="Consolas, monospace">现在也是 +0.400，不再比 W 早</text>
+
+        <text x="16" y="252" font-size="11" fill="#5c564c" font-family="Consolas, monospace">BREADY VIP</text>
+        <path d="M80 260 V238 H960" fill="none" stroke="#4a5a8a" stroke-width="2"/>
+
+        <text x="16" y="292" font-size="11" fill="#5c564c" font-family="Consolas, monospace">BREADY DUT</text>
+        <path d="M80 300 H784 V278 H960" fill="none" stroke="#4a5a8a" stroke-width="2" stroke-dasharray="6 3"/>
+
+        <text x="16" y="336" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">BVALID 在 VIP 侧不再出现在 0.001 ns。它和 DUT 看到的 WVALID、BREADY 用同一把 0.400 ns 尺子。</text>
+        <text x="80" y="372" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">0</text>
+        <text x="372" y="372" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">0.166</text>
+        <text x="784" y="372" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">0.400</text>
+        <text x="960" y="372" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">0.500 ns</text>
+      </svg>
+      <p class="cap">绿色区：W 入向、B 出向、BREADY 入向叠在 0.400 ns。相对关系平移，次序不拧。</p>
+    </div>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 340" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="对齐后 VIP 2ns 波形">
+        <rect width="1040" height="340" fill="#fffcf6"/>
+        <text x="16" y="22" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">对齐后 · 只看 VIP 侧 · 格子 2 ns</text>
+        <g stroke="#efe8d8">
+          <line x1="160" y1="36" x2="160" y2="280"/>
+          <line x1="340" y1="36" x2="340" y2="280"/>
+          <line x1="520" y1="36" x2="520" y2="280"/>
+          <line x1="700" y1="36" x2="700" y2="280"/>
+          <line x1="880" y1="36" x2="880" y2="280"/>
+        </g>
+        <text x="16" y="60" font-size="11" fill="#5c564c" font-family="Consolas, monospace">clk</text>
+        <path d="M160 72 V46 H250 V72 H340 V46 H430 V72 H520 V46 H610 V72 H700 V46 H790 V72 H880 V46 H970" fill="none" stroke="#1c1915" stroke-width="1.5"/>
+        <text x="16" y="104" font-size="11" fill="#5c564c" font-family="Consolas, monospace">WVALID</text>
+        <path d="M160 116 H196 V94 H970" fill="none" stroke="#1f4d3a" stroke-width="2"/>
+        <text x="16" y="148" font-size="11" fill="#5c564c" font-family="Consolas, monospace">WREADY</text>
+        <path d="M160 160 H196 V138 H970" fill="none" stroke="#4a5a8a" stroke-width="2"/>
+        <text x="16" y="192" font-size="11" fill="#5c564c" font-family="Consolas, monospace">BVALID</text>
+        <path d="M160 204 H376 V182 H970" fill="none" stroke="#b5471a" stroke-width="2.2"/>
+        <text x="400" y="178" font-size="10" fill="#b5471a" font-family="Consolas, monospace">同样晚 0.40 ns · 仍在 W 握手之后</text>
+        <text x="16" y="236" font-size="11" fill="#5c564c" font-family="Consolas, monospace">BREADY</text>
+        <path d="M160 248 H376 V226 H700 V248 H970" fill="none" stroke="#4a5a8a" stroke-width="2"/>
+        <rect x="196" y="90" width="180" height="76" fill="#1f4d3a" fill-opacity="0.08" stroke="#1f4d3a" stroke-dasharray="4 3"/>
+        <text x="286" y="132" text-anchor="middle" font-size="11" fill="#1f4d3a" font-family="Segoe UI, sans-serif">W 握手完成</text>
+        <rect x="376" y="178" width="200" height="76" fill="#1f4d3a" fill-opacity="0.08" stroke="#1f4d3a" stroke-dasharray="4 3"/>
+        <text x="476" y="220" text-anchor="middle" font-size="11" fill="#1f4d3a" font-family="Segoe UI, sans-serif">B 保持到 BREADY</text>
+        <text x="16" y="292" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">没有「BVALID=1 且 WREADY=0」的窗口，也没有 BVALID 毛刺。test 03 UVM_ERROR 从非 0 变成 0。</text>
+        <text x="160" y="324" font-size="11" fill="#8a8173" font-family="Consolas, monospace">T</text>
+        <text x="340" y="324" font-size="11" fill="#8a8173" font-family="Consolas, monospace">T+2</text>
+        <text x="520" y="324" font-size="11" fill="#8a8173" font-family="Consolas, monospace">T+4</text>
+      </svg>
+      <p class="cap">绿色虚线框：W 先完成，B 再出现并稳住。这才是 ARM 握手依赖在 VIP 边界上的样子。</p>
+    </div>
+
+    <h3>这个案例说明什么</h3>
+    <table>
+      <thead><tr><th>问</th><th>答</th></tr></thead>
+      <tbody>
+        <tr><td>DUT 违例了吗？</td><td>没有。SDF 反标后内部仍是先 W 后 B。scoreboard / VP03 数据比较是过的。</td></tr>
+        <tr><td>那谁在报错？</td><td>VIP monitor 在 delay cell <strong>外侧</strong>看管脚。入向 0.166 ns、出向 1 ps 时，它看到的时间轴被拧了。</td></tr>
+        <tr><td>入向 delay 推迟谁？</td><td>只推迟 DUT。Monitor 看见 VIP 自己驱动的 WVALID / BREADY 是 0 延迟的。</td></tr>
+        <tr><td>出向 delay 推迟谁？</td><td>只推迟 monitor 看见的 WREADY / BVALID。DUT 端口那一侧已经是 SDF 后的真波形。</td></tr>
+        <tr><td>为什么以前 0.6 ns 没事？</td><td>所有 AXI 位一起晚 0.6 ns，相对顺序不变。</td></tr>
+        <tr><td>为什么不把 wdata 也抬成 0.4？</td><td>数据 bit 的到达差是这次要保留的。数据可以比 WVALID 早到 DUT；只要握手对齐，monitor 不报警。</td></tr>
+        <tr><td>0.400 从哪来？</td><td>W+B 组里所有 bit 取 max，再写回握手线。当前最慢是 <code>s_wstrb[23]</code> = 0.400 ns。</td></tr>
+        <tr><td>AR / R 呢？</td><td>同一条规则：读地址和读数据通道再成对对齐，避免 RVALID 早于 AR 握手出现在 VIP 侧。</td></tr>
+        <tr><td>怎么复现失败？</td><td>把握手 delay 改回「输出 1 ps、WVALID 0.166、BREADY 0.032」再跑 test 03。对齐后不要这么改。</td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="formula">植入公式</h2>
+    <pre><code>输入（能反推到 clk 的 FF）：
+  T_tb = max(0, Tclk_max + Thold − Tpin2d) + 0.001 ns
+
+输入（时钟树反推没连上这颗 CP，本次 split wdata 寄存器属于这类）：
+  T_tb = Tpin2d + 0.001 ns     // 按「寄存器前 + 一个精度」植入
+
+输出（再按通道对齐之前）：
+  T_tb = 0.001 ns              // 拆 0-delay 环；Q→port 已在 SDF
+
+握手（valid/ready/last/id/resp）：
+  T_tb = max(本通道所有 bit)   // 见 #align：VIP 外侧采样 + DUT 侧 valid 不早于最慢 strobe</code></pre>
+    <p>公式里的握手 max 是 TB 边界用的同一把尺子，不是把 SDF 内部再加一遍。电路和波形见 <a href="#align">为什么要对齐</a>。</p>
+    <p>0.001 ns 是 TB <code>timescale 1ns/1ps</code> 的一个精度，保证 VIP 沿上改的数在 DUT 沿之后才到端口。脚本：<code>tb_axi_vip/scripts/extract_io_sdf_delay.py</code>，读增量网表端口表 + <code>syn/tsram/pt/netlist_incr/llc_top.pt.tt.sdf</code>。生成 <code>common/llc_io_bit_delay.svh</code>（给 delay cell）和 <code>.json</code>（本页数字的来源）。</p>
+    <p>时钟反推只收到 190 / 744 颗接口 FF：CTS 反相器上一跳的 INSTANCE 没有 <code>u_split/</code> 前缀（<code>ZCTSINV_657605_26993</code>），层次名对不齐。缺 <code>Tclk</code> 时退回 Tpin2d+1ps，对 hold 更保守（外部垫得更久），setup 比 0.6 ns 仍宽。</p>
+
+    <h2 id="run">怎么抽、怎么仿</h2>
+    <pre><code>source setup.sh
+cd tb_axi_vip
+make io-delay                          # 从 TT SDF 重抽 svh
+make GATE=1 TEST=llc_test_01_csr_info sim
+make GATE=1 gate-smoke                 # 01–05</code></pre>
+    <p><code>llc_io_delay</code> 的 <code>DELAYS[i]</code> 按 bit 做 <code>assign #(DELAYS[i])</code>。<code>llc_dut_io_delay</code> 不再有统一 <code>DELAY=0.6</code>。clk 仍直通。</p>
+    <div class="ok">抽取 + 后仿（2026-09-21）：1554 个端口 bit；输入 759 条找到 D。<code>s_wdata</code> T_tb 0.086–0.286 ns、110 个不同值。W/B 握手对齐到 0.400 ns。gate-smoke 01–05 UVM_ERROR 0。不要用 DC 那份互连为 0 的 SDF 抽。</div>
+
+    <div class="pager" id="pager"></div>
+  </main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>20 PT（SRAM 宏版）· LLC RTL</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">LLC RTL</div>
+    <h1>Last Level Cache</h1>
+    <div class="tag">AXI5 · PIPT · Sectored</div>
+    <nav id="nav"></nav>
+  </aside>
+  <main>
+    <div class="crumb">文档 / 综合 · TSMC SRAM 宏版</div>
+    <h1 class="page">20 PrimeTime（SRAM 宏版）</h1>
+    <p class="lead">对宏版 routed 网表 + SPEF 做 STA。没有 SRAM .db，用端口桩 link。对照 <a href="15_pt.html">15</a>：clk 组 setup 从 −0.11 收到 −0.03；宏输入变成 UITE-217 终点。</p>
+    <div class="jump">
+      <a href="#dash">看板</a>
+      <a href="#chg">变更</a>
+      <a href="#run">怎么跑</a>
+      <a href="#dbg">问题与 debug</a>
+    </div>
+    <h2 id="dash">本次看板 · 2026-09-21 20:12</h2>
+    <p style="color:var(--muted);font-size:13px;margin:0 0 8px">pt_shell V-2023.12-SP2 · 报告 <code>syn/tsram/pt/reports/</code> · SDF <code>syn/tsram/pt/netlist/</code></p>
+    <div class="verdict" style="background:#fffbeb;border-color:#e0c86a" id="verdict">
+      <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M14 4l12 20H2L14 4z" fill="#6a5200"/><path d="M14 12v6" stroke="#fff4c8" stroke-width="2.2" stroke-linecap="round"/><circle cx="14" cy="21.2" r="1.2" fill="#fff4c8"/></svg>
+      <div>
+        <strong>PT 跑通 · clk 组 setup −0.03 · hold −0.02</strong>
+        <span>worst 路径是 <code>beat_old_reg</code> → 宏 <code>D[11]</code>（default 组 −0.08 / 506 条）：没有 Liberty 弧，PT 把宏输入当内部终点。
+        clk 组 8 条 −0.03，比黑盒 15 的 ALU→cmd_reg −0.11 好。
+        hold −0.02 仍是 uncertainty 0.10，不要插 delay。
+        UITE-217 3376 条（16 宏 × 一堆 A/D/BWEB/AM/BWEBM 脚），不是旧的 512 条 dout。</span>
+      </div>
+    </div>
+    <div class="kpi-grid" id="kpis">
+      <div class="kpi warn"><div class="kpi-body"><div class="num">clk −0.03</div><div class="lab">TT setup · 8 条 · 路径 2.08 ns</div></div></div>
+      <div class="kpi warn"><div class="kpi-body"><div class="num">hold −0.02</div><div class="lab">FF · 1082 条 · CRPR 开了</div></div></div>
+      <div class="kpi mute"><div class="kpi-body"><div class="num">3376</div><div class="lab">UITE-217 宏输入当终点</div></div></div>
+      <div class="kpi pass"><div class="kpi-body"><div class="num">SDF</div><div class="lab">tt + ff 已写</div></div></div>
+    </div>
+    <table>
+      <thead><tr><th></th><th>黑盒 PT（15）</th><th>本版</th></tr></thead>
+      <tbody>
+        <tr><td>TT clk setup WNS / 条</td><td>−0.11</td><td>−0.03 / 8</td></tr>
+        <tr><td>TT default setup</td><td>（并进 clk / dout max_delay）</td><td>−0.08 / 506 · 终点宏 D[]</td></tr>
+        <tr><td>FF hold WNS / 条</td><td>−0.01</td><td>−0.02 / 1082</td></tr>
+        <tr><td>UITE-217</td><td>512（空壳 dout）</td><td>3376（宏输入脚）</td></tr>
+        <tr><td>SRAM link</td><td><code>sram_bb.v</code></td><td>TS1N28 端口桩</td></tr>
+        <tr><td>max_tran</td><td>很多</td><td>8426（TT）· SDC 0.08 仍紧</td></tr>
+      </tbody>
+    </table>
+    <p>default 组最差：<code>beat_old_reg_173_</code> → <code>g_way_1 … u_m/D[11]</code>。clk 组没有再出现 15 里那条 <code>beat_old_reg_123_ → cmd_reg_beat_data</code> 为 WNS（至少不在 −0.08 那一档）。</p>
+    <h2 id="chg">变更</h2>
+    <ul>
+      <li>无 SRAM .db：读 <code>syn/rtl_bb/ts1n28hpcphvtb128x32m4swbaso.v</code> 再读 routed.v。</li>
+      <li>网表/SPEF 来自 <code>syn/tsram/icc/netlist/</code>。</li>
+      <li>试图 source <code>sram_timing.tcl</code>：PT 的 pin 没有 <code>name</code> 属性（FLT-005），反标没套上。</li>
+    </ul>
+    <h2 id="run">怎么跑</h2>
+    <pre><code>bash syn/scripts/run_tsram_pt.sh</code></pre>
+    <p>日志 <code>syn/tsram/logs/pt.log</code>。同样需要 krb5 <code>LD_PRELOAD</code>。</p>
+    <h2 id="dbg">问题与 debug</h2>
+    <table>
+      <thead><tr><th>现象</th><th>原因</th><th>处理</th></tr></thead>
+      <tbody>
+        <tr><td>PT-063 LC executable path</td><td>启动就警告，不挡 STA</td><td>忽略；要真 Liberty 仍得装 lc_shell</td></tr>
+        <tr><td>FLT-005 <code>name == CLK</code></td><td>PT filter 用 <code>full_name</code>，没有 <code>name</code></td><td>反标失败；路径仍靠 SDC 里残留的 max_delay</td></tr>
+        <tr><td>UITE-217 三千多</td><td>空壳输入脚没有时序弧，PT 强制当终点</td><td>装 LC 编 .db 才会消失；绑死的 AM/BWEBM 也会刷</td></tr>
+        <tr><td><code>para_read_in_background</code> CMD-104</td><td>本机 PT 没有这个 app_var</td><td>log 仍写了 background；报告时间戳对得上，SPEF 已进去</td></tr>
+        <tr><td>hold −0.02</td><td>发射 0.20 / 捕获 0.22 + uncertainty 0.10 + hold 0.02</td><td>和 15 一样：不要为 10 ps 插 delay</td></tr>
+      </tbody>
+    </table>
+    <p>增量 <code>route_opt</code> 实跑见 <a href="21_incr_route_tsram.html">21</a>（另拷 <code>llc_lib_tsram_incr</code>，不覆盖本页数字）。宏脚真 CLK→Q 仍要装 Library Compiler。清 2866 DRC 是另一条线，见 <a href="19_route_tsram.html">19</a>。</p>
+    <div class="pager" id="pager"></div>
+  </main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

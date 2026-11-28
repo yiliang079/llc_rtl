@@ -1,0 +1,27 @@
+2026-09-23 10:23:28: INFO (IBR0079): ===========System Information==========
+2026-09-23 10:23:28: INFO (IBR0080): Start date: 2026-09-23 02:23:28 UTC
+2026-09-23 10:23:28: INFO (IBR0081): Hostname: DESKTOP-ACC5DTS
+2026-09-23 10:23:28: INFO (IBR0082): Host IP address(es): eth0(172.20.22.159)
+2026-09-23 10:23:28: INFO (IBR0083): Username: ray
+2026-09-23 10:23:28: INFO (IBR0086): Limit of open files: 10240
+2026-09-23 10:23:28: INFO (IBR0102): System Info:
+2026-09-23 10:23:28: INFO (IBR0103): 	Product Type : Rocky Linux 8.10 (Green Obsidian)
+2026-09-23 10:23:28: INFO (IBR0104): 	Kernel Type : linux
+2026-09-23 10:23:28: INFO (IBR0105): 	Kernel Version : 6.18.33.2-microsoft-standard-WSL2
+2026-09-23 10:23:28: INFO (IBR0106): 	Machine ID : DESKTOP-ACC5DTS
+2026-09-23 10:23:28: INFO (IBR0111): Memory Info:
+2026-09-23 10:23:28: INFO (IBR0112): 	Total memory: 16279 MB
+2026-09-23 10:23:28: INFO (IBR0113): 	Available memory: 11309 MB
+2026-09-23 10:23:28: INFO (IBR0107): CPU information:
+2026-09-23 10:23:28: INFO (IBR0108): 	Architecture : x86_64
+2026-09-23 10:23:28: INFO (IBR0110): 	 Model name: 12th Gen Intel(R) Core(TM) i5-12600KF
+2026-09-23 10:23:28: INFO (IBR0109): 	Core count: 16
+2026-09-23 10:23:28: INFO (IBR0087): PID: 321957
+2026-09-23 10:23:28: INFO (IBR0088): =======================================
+2026-09-23 10:23:28: INFO (IBR0059): Bridge endpoint: ws://0.0.0.0:40827
+2026-09-23 10:23:28: INFO (IBR0053): Jasper endpoint: ':44421'
+2026-09-23 10:44:56: INFO (IBR0128): Termination signal received (#2). Trying to exit.
+2026-09-23 10:44:56: INFO (IBR0128): Termination signal received (#2). Trying to exit.
+2026-09-23 10:44:57: INFO (IBR0124): Shutting down...
+2026-09-23 10:44:57: INFO (IBR0131): Jobs are finished and clients are disconnected.
+2026-09-23 10:44:57: INFO (IBR0132): Exiting with exit status 0.

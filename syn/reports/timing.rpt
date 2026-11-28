@@ -1,0 +1,1290 @@
+ 
+****************************************
+Report : timing
+        -path full
+        -delay max
+        -max_paths 20
+Design : llc_top
+Version: V-2023.12-SP1
+Date   : Sun Sep 20 17:29:58 2026
+****************************************
+
+ # A fanout number of 1000 was used for high fanout net computations.
+
+Operating Conditions: tt0p9v25c   Library: tcbn28hpcplusbwp7t40p140tt0p9v25c
+Wire Load Model Mode: segmented
+
+  Startpoint: g_bank_0__u_bank/cur_reg_addr__3_
+              (rising edge-triggered flip-flop clocked by clk)
+  Endpoint: u_mst/cmd_reg_beat_data__62_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: max
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_rr_arb_00000001_2 ZeroWireload       tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_rr_arb_00000001_1 ZeroWireload       tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_rr_arb_00000001_0 ZeroWireload       tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_plru_00000002_00000010_0 ZeroWireload tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_data_array_0   ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_tag_array_0    ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_fifo_DW87_DEPTH8_0 ZeroWireload      tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_fifo_DW87_DEPTH8_1 ZeroWireload      tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_axi_master_0   ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_mem_arb_0      ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_rr_arb_00000001_3 ZeroWireload       tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_bank_0         ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_fifo_DW372_DEPTH4_0 ZeroWireload     tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_id_reorder_0   ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_csr_0          ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_atomic_alu_0   ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+
+  Point                                                          Incr       Path
+  ---------------------------------------------------------------------------------
+  clock clk (rise edge)                                          0.00       0.00
+  clock network delay (ideal)                                    0.00       0.00
+  g_bank_0__u_bank/cur_reg_addr__3_/CP (DFCNQD1BWP7T40P140)      0.00 #     0.00 r
+  g_bank_0__u_bank/cur_reg_addr__3_/Q (DFCNQD1BWP7T40P140)       0.09       0.09 f
+  g_bank_0__u_bank/u_alu/addr[3] (llc_atomic_alu_0)              0.00       0.09 f
+  g_bank_0__u_bank/u_alu/U736/ZN (INR2OPTPAD4BWP7T40P140)        0.02       0.11 f
+  g_bank_0__u_bank/u_alu/U737/ZN (INVD3BWP7T40P140)              0.01       0.13 r
+  g_bank_0__u_bank/u_alu/U637/Z (BUFFD2BWP7T40P140)              0.03       0.15 r
+  g_bank_0__u_bank/u_alu/U743/ZN (INVD2BWP7T40P140)              0.01       0.17 f
+  g_bank_0__u_bank/u_alu/U744/ZN (AOI22D1BWP7T40P140)            0.02       0.18 r
+  g_bank_0__u_bank/u_alu/U185/ZN (ND2D2BWP7T40P140)              0.03       0.21 f
+  g_bank_0__u_bank/u_alu/U439/ZN (ND2D1BWP7T40P140)              0.02       0.23 r
+  g_bank_0__u_bank/u_alu/U1398/ZN (INVD1BWP7T40P140)             0.01       0.25 f
+  g_bank_0__u_bank/u_alu/U1399/ZN (AOI21D2BWP7T40P140)           0.02       0.27 r
+  g_bank_0__u_bank/u_alu/U1402/ZN (OAI21D2BWP7T40P140)           0.02       0.28 f
+  g_bank_0__u_bank/u_alu/U1405/ZN (AOI21D2BWP7T40P140)           0.02       0.30 r
+  g_bank_0__u_bank/u_alu/U1408/ZN (OAI21D1BWP7T40P140)           0.02       0.33 f
+  g_bank_0__u_bank/u_alu/U1412/ZN (AOI21D2BWP7T40P140)           0.02       0.35 r
+  g_bank_0__u_bank/u_alu/U1415/ZN (OAI21D1BWP7T40P140)           0.02       0.37 f
+  g_bank_0__u_bank/u_alu/U1419/ZN (AOI21D1BWP7T40P140)           0.03       0.39 r
+  g_bank_0__u_bank/u_alu/U350/ZN (OAI21OPTBD1BWP7T40P140)        0.02       0.42 f
+  g_bank_0__u_bank/u_alu/U1424/ZN (AOI21D2BWP7T40P140)           0.02       0.44 r
+  g_bank_0__u_bank/u_alu/U1427/ZN (OAI21D2BWP7T40P140)           0.02       0.46 f
+  g_bank_0__u_bank/u_alu/U1431/ZN (AOI21D2BWP7T40P140)           0.02       0.48 r
+  g_bank_0__u_bank/u_alu/U1434/ZN (OAI21D2BWP7T40P140)           0.02       0.49 f
+  g_bank_0__u_bank/u_alu/U1437/ZN (AOI21D2BWP7T40P140)           0.02       0.51 r
+  g_bank_0__u_bank/u_alu/U1439/ZN (OAI21D2BWP7T40P140)           0.02       0.53 f
+  g_bank_0__u_bank/u_alu/U1442/ZN (AOI21D2BWP7T40P140)           0.02       0.55 r
+  g_bank_0__u_bank/u_alu/U1445/ZN (OAI21D2BWP7T40P140)           0.02       0.57 f
+  g_bank_0__u_bank/u_alu/U1448/ZN (AOI21D2BWP7T40P140)           0.02       0.59 r
+  g_bank_0__u_bank/u_alu/U1449/ZN (OAI21D2BWP7T40P140)           0.02       0.61 f
+  g_bank_0__u_bank/u_alu/U1452/ZN (AOI21D2BWP7T40P140)           0.02       0.62 r
+  g_bank_0__u_bank/u_alu/U1454/ZN (OAI21D2BWP7T40P140)           0.02       0.64 f
+  g_bank_0__u_bank/u_alu/U1457/ZN (AOI21D2BWP7T40P140)           0.02       0.66 r
+  g_bank_0__u_bank/u_alu/U1459/ZN (OAI21D2BWP7T40P140)           0.02       0.68 f
+  g_bank_0__u_bank/u_alu/U1462/ZN (AOI21D2BWP7T40P140)           0.02       0.70 r
+  g_bank_0__u_bank/u_alu/U1464/ZN (OAI21D2BWP7T40P140)           0.02       0.72 f
+  g_bank_0__u_bank/u_alu/U1467/ZN (AOI21D2BWP7T40P140)           0.02       0.74 r
+  g_bank_0__u_bank/u_alu/U1469/ZN (OAI21D2BWP7T40P140)           0.02       0.75 f
+  g_bank_0__u_bank/u_alu/U1472/ZN (AOI21D2BWP7T40P140)           0.02       0.77 r
+  g_bank_0__u_bank/u_alu/U1473/ZN (OAI21D2BWP7T40P140)           0.02       0.79 f
+  g_bank_0__u_bank/u_alu/U1477/ZN (AOI21D2BWP7T40P140)           0.02       0.81 r
+  g_bank_0__u_bank/u_alu/U1479/ZN (OAI21D2BWP7T40P140)           0.02       0.83 f
+  g_bank_0__u_bank/u_alu/U1878/ZN (AOI21D2BWP7T40P140)           0.02       0.85 r
+  g_bank_0__u_bank/u_alu/U1879/ZN (OAI21D2BWP7T40P140)           0.02       0.87 f
+  g_bank_0__u_bank/u_alu/U1883/ZN (AOI21D2BWP7T40P140)           0.02       0.89 r
+  g_bank_0__u_bank/u_alu/U1884/ZN (OAI21D2BWP7T40P140)           0.02       0.90 f
+  g_bank_0__u_bank/u_alu/U1888/ZN (AOI21D2BWP7T40P140)           0.02       0.92 r
+  g_bank_0__u_bank/u_alu/U1889/ZN (OAI21D2BWP7T40P140)           0.02       0.94 f
+  g_bank_0__u_bank/u_alu/U1893/ZN (AOI21D2BWP7T40P140)           0.02       0.96 r
+  g_bank_0__u_bank/u_alu/U1894/ZN (OAI21D2BWP7T40P140)           0.02       0.98 f
+  g_bank_0__u_bank/u_alu/U1898/ZN (AOI21D2BWP7T40P140)           0.02       1.00 r
+  g_bank_0__u_bank/u_alu/U1899/ZN (OAI21D2BWP7T40P140)           0.02       1.02 f
+  g_bank_0__u_bank/u_alu/U1903/ZN (AOI21D2BWP7T40P140)           0.02       1.03 r
+  g_bank_0__u_bank/u_alu/U1904/ZN (OAI21D2BWP7T40P140)           0.02       1.05 f
+  g_bank_0__u_bank/u_alu/U1908/ZN (AOI21D2BWP7T40P140)           0.02       1.07 r
+  g_bank_0__u_bank/u_alu/U1909/ZN (OAI21D2BWP7T40P140)           0.02       1.09 f
+  g_bank_0__u_bank/u_alu/U1913/ZN (AOI21D2BWP7T40P140)           0.02       1.11 r
+  g_bank_0__u_bank/u_alu/U1914/ZN (OAI21D2BWP7T40P140)           0.02       1.13 f
+  g_bank_0__u_bank/u_alu/U1918/ZN (AOI21D2BWP7T40P140)           0.02       1.15 r
+  g_bank_0__u_bank/u_alu/U1919/ZN (OAI21D2BWP7T40P140)           0.02       1.16 f
+  g_bank_0__u_bank/u_alu/U1923/ZN (AOI21D2BWP7T40P140)           0.02       1.18 r
+  g_bank_0__u_bank/u_alu/U1924/ZN (OAI21D2BWP7T40P140)           0.02       1.20 f
+  g_bank_0__u_bank/u_alu/U1928/Z (AO21D2BWP7T40P140)             0.03       1.23 f
+  g_bank_0__u_bank/u_alu/U2303/CO (FA1D1BWP7T40P140)             0.04       1.27 f
+  g_bank_0__u_bank/u_alu/U2343/CO (FA1D1BWP7T40P140)             0.04       1.31 f
+  g_bank_0__u_bank/u_alu/U2202/CO (FA1D1BWP7T40P140)             0.04       1.36 f
+  g_bank_0__u_bank/u_alu/U2070/CO (FA1D1BWP7T40P140)             0.04       1.40 f
+  g_bank_0__u_bank/u_alu/U1991/CO (FA1D1BWP7T40P140)             0.04       1.45 f
+  g_bank_0__u_bank/u_alu/U1961/CO (FA1D1BWP7T40P140)             0.04       1.49 f
+  g_bank_0__u_bank/u_alu/U2019/CO (FA1D1BWP7T40P140)             0.04       1.53 f
+  g_bank_0__u_bank/u_alu/U1944/CO (FA1D1BWP7T40P140)             0.04       1.58 f
+  g_bank_0__u_bank/u_alu/U1970/CO (FA1D1BWP7T40P140)             0.04       1.62 f
+  g_bank_0__u_bank/u_alu/U2028/CO (FA1D1BWP7T40P140)             0.04       1.67 f
+  g_bank_0__u_bank/u_alu/U2051/S (FA1D1BWP7T40P140)              0.07       1.74 r
+  g_bank_0__u_bank/u_alu/U679/Z (AO222D1BWP7T40P140)             0.05       1.78 r
+  g_bank_0__u_bank/u_alu/U665/ZN (INVD1BWP7T40P140)              0.01       1.79 f
+  g_bank_0__u_bank/u_alu/U3064/ZN (OAI211D1BWP7T40P140)          0.02       1.81 r
+  g_bank_0__u_bank/u_alu/U3065/Z (AO21D1BWP7T40P140)             0.02       1.83 r
+  g_bank_0__u_bank/u_alu/new_data[62] (llc_atomic_alu_0)         0.00       1.83 r
+  g_bank_0__u_bank/U373/Z (AO22D1BWP7T40P140)                    0.03       1.86 r
+  g_bank_0__u_bank/mem_cmd_o[108] (llc_bank_0)                   0.00       1.86 r
+  u_marb/cmd_i[108] (llc_mem_arb_0)                              0.00       1.86 r
+  u_marb/cmd_o[108] (llc_mem_arb_0)                              0.00       1.86 r
+  u_mst/cmd_i[108] (llc_axi_master_0)                            0.00       1.86 r
+  u_mst/U2981/Z (CKMUX2D1BWP7T40P140)                            0.03       1.89 r
+  u_mst/cmd_reg_beat_data__62_/D (DFCNQD1BWP7T40P140)            0.00       1.89 r
+  data arrival time                                                         1.89
+
+  clock clk (rise edge)                                          2.00       2.00
+  clock network delay (ideal)                                    0.00       2.00
+  clock uncertainty                                             -0.10       1.90
+  u_mst/cmd_reg_beat_data__62_/CP (DFCNQD1BWP7T40P140)           0.00       1.90 r
+  library setup time                                            -0.01       1.89
+  data required time                                                        1.89
+  ---------------------------------------------------------------------------------
+  data required time                                                        1.89
+  data arrival time                                                        -1.89
+  ---------------------------------------------------------------------------------
+  slack (MET)                                                               0.00
+
+
+  Startpoint: s_wvalid (input port clocked by clk)
+  Endpoint: g_bank_0__u_rfifo/mem_reg_2__1_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: max
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_fifo_DW372_DEPTH4_0 ZeroWireload     tcbn28hpcplusbwp7t40p140tt0p9v25c
+
+  Point                                                     Incr       Path
+  ----------------------------------------------------------------------------
+  clock clk (rise edge)                                     0.00       0.00
+  clock network delay (ideal)                               0.00       0.00
+  input external delay                                      0.60       0.60 f
+  s_wvalid (in)                                             0.00       0.60 f
+  u_slv/s_wvalid (llc_axi_slave_0)                          0.00       0.60 f
+  u_slv/U12/ZN (INVD1BWP7T40P140)                           0.03       0.63 r
+  u_slv/U171/ZN (AOI211D4BWP7T40P140)                       0.02       0.66 f
+  u_slv/U909/ZN (INVD1BWP7T40P140)                          0.05       0.71 r
+  u_slv/U885/ZN (AOI22D1BWP7T40P140)                        0.03       0.74 f
+  u_slv/req_o[22] (llc_axi_slave_0)                         0.00       0.74 f
+  u_split/in_req[22] (llc_cross_split_0)                    0.00       0.74 f
+  u_split/U173/ZN (INVD1BWP7T40P140)                        0.04       0.78 r
+  u_split/U33/ZN (ND2D1BWP7T40P140)                         0.03       0.81 f
+  u_split/U39/ZN (INVD1BWP7T40P140)                         0.02       0.82 r
+  u_split/U38/ZN (NR2D1BWP7T40P140)                         0.01       0.83 f
+  u_split/U194/ZN (AOI22D1BWP7T40P140)                      0.02       0.85 r
+  u_split/U195/ZN (ND4D1BWP7T40P140)                        0.02       0.87 f
+  u_split/U36/ZN (AOI21D1BWP7T40P140)                       0.03       0.90 r
+  u_split/U20/Z (AO222D1BWP7T40P140)                        0.05       0.95 r
+  u_split/U4/ZN (ND2D2BWP7T40P140)                          0.05       1.00 f
+  u_split/U298/ZN (INVD1BWP7T40P140)                        0.02       1.02 r
+  u_split/U90/Z (AO222D1BWP7T40P140)                        0.04       1.06 r
+  u_split/out_req[320] (llc_cross_split_0)                  0.00       1.06 r
+  U28/ZN (INR3D1BWP7T40P140)                                0.01       1.07 f
+  g_bank_0__u_rfifo/we (llc_fifo_DW372_DEPTH4_0)            0.00       1.07 f
+  g_bank_0__u_rfifo/U5/ZN (IND2D2BWP7T40P140)               0.01       1.08 r
+  g_bank_0__u_rfifo/U3/ZN (INVD2BWP7T40P140)                0.01       1.09 f
+  g_bank_0__u_rfifo/U3382/Z (AN4D2BWP7T40P140)              0.62       1.72 f
+  g_bank_0__u_rfifo/U1657/ZN (MAOI22D1BWP7T40P140)          0.15       1.87 f
+  g_bank_0__u_rfifo/mem_reg_2__1_/D (DFQD2BWP7T40P140)      0.00       1.87 f
+  data arrival time                                                    1.87
+
+  clock clk (rise edge)                                     2.00       2.00
+  clock network delay (ideal)                               0.00       2.00
+  clock uncertainty                                        -0.10       1.90
+  g_bank_0__u_rfifo/mem_reg_2__1_/CP (DFQD2BWP7T40P140)     0.00       1.90 r
+  library setup time                                       -0.03       1.87
+  data required time                                                   1.87
+  ----------------------------------------------------------------------------
+  data required time                                                   1.87
+  data arrival time                                                   -1.87
+  ----------------------------------------------------------------------------
+  slack (MET)                                                          0.00
+
+
+  Startpoint: s_wvalid (input port clocked by clk)
+  Endpoint: g_bank_0__u_rfifo/mem_reg_2__2_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: max
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_fifo_DW372_DEPTH4_0 ZeroWireload     tcbn28hpcplusbwp7t40p140tt0p9v25c
+
+  Point                                                     Incr       Path
+  ----------------------------------------------------------------------------
+  clock clk (rise edge)                                     0.00       0.00
+  clock network delay (ideal)                               0.00       0.00
+  input external delay                                      0.60       0.60 f
+  s_wvalid (in)                                             0.00       0.60 f
+  u_slv/s_wvalid (llc_axi_slave_0)                          0.00       0.60 f
+  u_slv/U12/ZN (INVD1BWP7T40P140)                           0.03       0.63 r
+  u_slv/U171/ZN (AOI211D4BWP7T40P140)                       0.02       0.66 f
+  u_slv/U909/ZN (INVD1BWP7T40P140)                          0.05       0.71 r
+  u_slv/U885/ZN (AOI22D1BWP7T40P140)                        0.03       0.74 f
+  u_slv/req_o[22] (llc_axi_slave_0)                         0.00       0.74 f
+  u_split/in_req[22] (llc_cross_split_0)                    0.00       0.74 f
+  u_split/U173/ZN (INVD1BWP7T40P140)                        0.04       0.78 r
+  u_split/U33/ZN (ND2D1BWP7T40P140)                         0.03       0.81 f
+  u_split/U39/ZN (INVD1BWP7T40P140)                         0.02       0.82 r
+  u_split/U38/ZN (NR2D1BWP7T40P140)                         0.01       0.83 f
+  u_split/U194/ZN (AOI22D1BWP7T40P140)                      0.02       0.85 r
+  u_split/U195/ZN (ND4D1BWP7T40P140)                        0.02       0.87 f
+  u_split/U36/ZN (AOI21D1BWP7T40P140)                       0.03       0.90 r
+  u_split/U20/Z (AO222D1BWP7T40P140)                        0.05       0.95 r
+  u_split/U4/ZN (ND2D2BWP7T40P140)                          0.05       1.00 f
+  u_split/U298/ZN (INVD1BWP7T40P140)                        0.02       1.02 r
+  u_split/U90/Z (AO222D1BWP7T40P140)                        0.04       1.06 r
+  u_split/out_req[320] (llc_cross_split_0)                  0.00       1.06 r
+  U28/ZN (INR3D1BWP7T40P140)                                0.01       1.07 f
+  g_bank_0__u_rfifo/we (llc_fifo_DW372_DEPTH4_0)            0.00       1.07 f
+  g_bank_0__u_rfifo/U5/ZN (IND2D2BWP7T40P140)               0.01       1.08 r
+  g_bank_0__u_rfifo/U3/ZN (INVD2BWP7T40P140)                0.01       1.09 f
+  g_bank_0__u_rfifo/U3382/Z (AN4D2BWP7T40P140)              0.62       1.72 f
+  g_bank_0__u_rfifo/U1557/ZN (MAOI22D1BWP7T40P140)          0.15       1.87 f
+  g_bank_0__u_rfifo/mem_reg_2__2_/D (DFQD2BWP7T40P140)      0.00       1.87 f
+  data arrival time                                                    1.87
+
+  clock clk (rise edge)                                     2.00       2.00
+  clock network delay (ideal)                               0.00       2.00
+  clock uncertainty                                        -0.10       1.90
+  g_bank_0__u_rfifo/mem_reg_2__2_/CP (DFQD2BWP7T40P140)     0.00       1.90 r
+  library setup time                                       -0.03       1.87
+  data required time                                                   1.87
+  ----------------------------------------------------------------------------
+  data required time                                                   1.87
+  data arrival time                                                   -1.87
+  ----------------------------------------------------------------------------
+  slack (MET)                                                          0.00
+
+
+  Startpoint: s_wvalid (input port clocked by clk)
+  Endpoint: g_bank_0__u_rfifo/mem_reg_2__3_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: max
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_fifo_DW372_DEPTH4_0 ZeroWireload     tcbn28hpcplusbwp7t40p140tt0p9v25c
+
+  Point                                                     Incr       Path
+  ----------------------------------------------------------------------------
+  clock clk (rise edge)                                     0.00       0.00
+  clock network delay (ideal)                               0.00       0.00
+  input external delay                                      0.60       0.60 f
+  s_wvalid (in)                                             0.00       0.60 f
+  u_slv/s_wvalid (llc_axi_slave_0)                          0.00       0.60 f
+  u_slv/U12/ZN (INVD1BWP7T40P140)                           0.03       0.63 r
+  u_slv/U171/ZN (AOI211D4BWP7T40P140)                       0.02       0.66 f
+  u_slv/U909/ZN (INVD1BWP7T40P140)                          0.05       0.71 r
+  u_slv/U885/ZN (AOI22D1BWP7T40P140)                        0.03       0.74 f
+  u_slv/req_o[22] (llc_axi_slave_0)                         0.00       0.74 f
+  u_split/in_req[22] (llc_cross_split_0)                    0.00       0.74 f
+  u_split/U173/ZN (INVD1BWP7T40P140)                        0.04       0.78 r
+  u_split/U33/ZN (ND2D1BWP7T40P140)                         0.03       0.81 f
+  u_split/U39/ZN (INVD1BWP7T40P140)                         0.02       0.82 r
+  u_split/U38/ZN (NR2D1BWP7T40P140)                         0.01       0.83 f
+  u_split/U194/ZN (AOI22D1BWP7T40P140)                      0.02       0.85 r
+  u_split/U195/ZN (ND4D1BWP7T40P140)                        0.02       0.87 f
+  u_split/U36/ZN (AOI21D1BWP7T40P140)                       0.03       0.90 r
+  u_split/U20/Z (AO222D1BWP7T40P140)                        0.05       0.95 r
+  u_split/U4/ZN (ND2D2BWP7T40P140)                          0.05       1.00 f
+  u_split/U298/ZN (INVD1BWP7T40P140)                        0.02       1.02 r
+  u_split/U90/Z (AO222D1BWP7T40P140)                        0.04       1.06 r
+  u_split/out_req[320] (llc_cross_split_0)                  0.00       1.06 r
+  U28/ZN (INR3D1BWP7T40P140)                                0.01       1.07 f
+  g_bank_0__u_rfifo/we (llc_fifo_DW372_DEPTH4_0)            0.00       1.07 f
+  g_bank_0__u_rfifo/U5/ZN (IND2D2BWP7T40P140)               0.01       1.08 r
+  g_bank_0__u_rfifo/U3/ZN (INVD2BWP7T40P140)                0.01       1.09 f
+  g_bank_0__u_rfifo/U3382/Z (AN4D2BWP7T40P140)              0.62       1.72 f
+  g_bank_0__u_rfifo/U1508/ZN (MAOI22D1BWP7T40P140)          0.15       1.87 f
+  g_bank_0__u_rfifo/mem_reg_2__3_/D (DFQD2BWP7T40P140)      0.00       1.87 f
+  data arrival time                                                    1.87
+
+  clock clk (rise edge)                                     2.00       2.00
+  clock network delay (ideal)                               0.00       2.00
+  clock uncertainty                                        -0.10       1.90
+  g_bank_0__u_rfifo/mem_reg_2__3_/CP (DFQD2BWP7T40P140)     0.00       1.90 r
+  library setup time                                       -0.03       1.87
+  data required time                                                   1.87
+  ----------------------------------------------------------------------------
+  data required time                                                   1.87
+  data arrival time                                                   -1.87
+  ----------------------------------------------------------------------------
+  slack (MET)                                                          0.00
+
+
+  Startpoint: s_wvalid (input port clocked by clk)
+  Endpoint: g_bank_0__u_rfifo/mem_reg_2__8_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: max
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_fifo_DW372_DEPTH4_0 ZeroWireload     tcbn28hpcplusbwp7t40p140tt0p9v25c
+
+  Point                                                     Incr       Path
+  ----------------------------------------------------------------------------
+  clock clk (rise edge)                                     0.00       0.00
+  clock network delay (ideal)                               0.00       0.00
+  input external delay                                      0.60       0.60 f
+  s_wvalid (in)                                             0.00       0.60 f
+  u_slv/s_wvalid (llc_axi_slave_0)                          0.00       0.60 f
+  u_slv/U12/ZN (INVD1BWP7T40P140)                           0.03       0.63 r
+  u_slv/U171/ZN (AOI211D4BWP7T40P140)                       0.02       0.66 f
+  u_slv/U909/ZN (INVD1BWP7T40P140)                          0.05       0.71 r
+  u_slv/U885/ZN (AOI22D1BWP7T40P140)                        0.03       0.74 f
+  u_slv/req_o[22] (llc_axi_slave_0)                         0.00       0.74 f
+  u_split/in_req[22] (llc_cross_split_0)                    0.00       0.74 f
+  u_split/U173/ZN (INVD1BWP7T40P140)                        0.04       0.78 r
+  u_split/U33/ZN (ND2D1BWP7T40P140)                         0.03       0.81 f
+  u_split/U39/ZN (INVD1BWP7T40P140)                         0.02       0.82 r
+  u_split/U38/ZN (NR2D1BWP7T40P140)                         0.01       0.83 f
+  u_split/U194/ZN (AOI22D1BWP7T40P140)                      0.02       0.85 r
+  u_split/U195/ZN (ND4D1BWP7T40P140)                        0.02       0.87 f
+  u_split/U36/ZN (AOI21D1BWP7T40P140)                       0.03       0.90 r
+  u_split/U20/Z (AO222D1BWP7T40P140)                        0.05       0.95 r
+  u_split/U4/ZN (ND2D2BWP7T40P140)                          0.05       1.00 f
+  u_split/U298/ZN (INVD1BWP7T40P140)                        0.02       1.02 r
+  u_split/U90/Z (AO222D1BWP7T40P140)                        0.04       1.06 r
+  u_split/out_req[320] (llc_cross_split_0)                  0.00       1.06 r
+  U28/ZN (INR3D1BWP7T40P140)                                0.01       1.07 f
+  g_bank_0__u_rfifo/we (llc_fifo_DW372_DEPTH4_0)            0.00       1.07 f
+  g_bank_0__u_rfifo/U5/ZN (IND2D2BWP7T40P140)               0.01       1.08 r
+  g_bank_0__u_rfifo/U3/ZN (INVD2BWP7T40P140)                0.01       1.09 f
+  g_bank_0__u_rfifo/U3382/Z (AN4D2BWP7T40P140)              0.62       1.72 f
+  g_bank_0__u_rfifo/U1507/ZN (MAOI22D1BWP7T40P140)          0.15       1.87 f
+  g_bank_0__u_rfifo/mem_reg_2__8_/D (DFQD2BWP7T40P140)      0.00       1.87 f
+  data arrival time                                                    1.87
+
+  clock clk (rise edge)                                     2.00       2.00
+  clock network delay (ideal)                               0.00       2.00
+  clock uncertainty                                        -0.10       1.90
+  g_bank_0__u_rfifo/mem_reg_2__8_/CP (DFQD2BWP7T40P140)     0.00       1.90 r
+  library setup time                                       -0.03       1.87
+  data required time                                                   1.87
+  ----------------------------------------------------------------------------
+  data required time                                                   1.87
+  data arrival time                                                   -1.87
+  ----------------------------------------------------------------------------
+  slack (MET)                                                          0.00
+
+
+  Startpoint: s_wvalid (input port clocked by clk)
+  Endpoint: g_bank_0__u_rfifo/mem_reg_2__9_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: max
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_fifo_DW372_DEPTH4_0 ZeroWireload     tcbn28hpcplusbwp7t40p140tt0p9v25c
+
+  Point                                                     Incr       Path
+  ----------------------------------------------------------------------------
+  clock clk (rise edge)                                     0.00       0.00
+  clock network delay (ideal)                               0.00       0.00
+  input external delay                                      0.60       0.60 f
+  s_wvalid (in)                                             0.00       0.60 f
+  u_slv/s_wvalid (llc_axi_slave_0)                          0.00       0.60 f
+  u_slv/U12/ZN (INVD1BWP7T40P140)                           0.03       0.63 r
+  u_slv/U171/ZN (AOI211D4BWP7T40P140)                       0.02       0.66 f
+  u_slv/U909/ZN (INVD1BWP7T40P140)                          0.05       0.71 r
+  u_slv/U885/ZN (AOI22D1BWP7T40P140)                        0.03       0.74 f
+  u_slv/req_o[22] (llc_axi_slave_0)                         0.00       0.74 f
+  u_split/in_req[22] (llc_cross_split_0)                    0.00       0.74 f
+  u_split/U173/ZN (INVD1BWP7T40P140)                        0.04       0.78 r
+  u_split/U33/ZN (ND2D1BWP7T40P140)                         0.03       0.81 f
+  u_split/U39/ZN (INVD1BWP7T40P140)                         0.02       0.82 r
+  u_split/U38/ZN (NR2D1BWP7T40P140)                         0.01       0.83 f
+  u_split/U194/ZN (AOI22D1BWP7T40P140)                      0.02       0.85 r
+  u_split/U195/ZN (ND4D1BWP7T40P140)                        0.02       0.87 f
+  u_split/U36/ZN (AOI21D1BWP7T40P140)                       0.03       0.90 r
+  u_split/U20/Z (AO222D1BWP7T40P140)                        0.05       0.95 r
+  u_split/U4/ZN (ND2D2BWP7T40P140)                          0.05       1.00 f
+  u_split/U298/ZN (INVD1BWP7T40P140)                        0.02       1.02 r
+  u_split/U90/Z (AO222D1BWP7T40P140)                        0.04       1.06 r
+  u_split/out_req[320] (llc_cross_split_0)                  0.00       1.06 r
+  U28/ZN (INR3D1BWP7T40P140)                                0.01       1.07 f
+  g_bank_0__u_rfifo/we (llc_fifo_DW372_DEPTH4_0)            0.00       1.07 f
+  g_bank_0__u_rfifo/U5/ZN (IND2D2BWP7T40P140)               0.01       1.08 r
+  g_bank_0__u_rfifo/U3/ZN (INVD2BWP7T40P140)                0.01       1.09 f
+  g_bank_0__u_rfifo/U3382/Z (AN4D2BWP7T40P140)              0.62       1.72 f
+  g_bank_0__u_rfifo/U1506/ZN (MAOI22D1BWP7T40P140)          0.15       1.87 f
+  g_bank_0__u_rfifo/mem_reg_2__9_/D (DFQD2BWP7T40P140)      0.00       1.87 f
+  data arrival time                                                    1.87
+
+  clock clk (rise edge)                                     2.00       2.00
+  clock network delay (ideal)                               0.00       2.00
+  clock uncertainty                                        -0.10       1.90
+  g_bank_0__u_rfifo/mem_reg_2__9_/CP (DFQD2BWP7T40P140)     0.00       1.90 r
+  library setup time                                       -0.03       1.87
+  data required time                                                   1.87
+  ----------------------------------------------------------------------------
+  data required time                                                   1.87
+  data arrival time                                                   -1.87
+  ----------------------------------------------------------------------------
+  slack (MET)                                                          0.00
+
+
+  Startpoint: s_wvalid (input port clocked by clk)
+  Endpoint: g_bank_0__u_rfifo/mem_reg_2__10_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: max
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_fifo_DW372_DEPTH4_0 ZeroWireload     tcbn28hpcplusbwp7t40p140tt0p9v25c
+
+  Point                                                      Incr       Path
+  -----------------------------------------------------------------------------
+  clock clk (rise edge)                                      0.00       0.00
+  clock network delay (ideal)                                0.00       0.00
+  input external delay                                       0.60       0.60 f
+  s_wvalid (in)                                              0.00       0.60 f
+  u_slv/s_wvalid (llc_axi_slave_0)                           0.00       0.60 f
+  u_slv/U12/ZN (INVD1BWP7T40P140)                            0.03       0.63 r
+  u_slv/U171/ZN (AOI211D4BWP7T40P140)                        0.02       0.66 f
+  u_slv/U909/ZN (INVD1BWP7T40P140)                           0.05       0.71 r
+  u_slv/U885/ZN (AOI22D1BWP7T40P140)                         0.03       0.74 f
+  u_slv/req_o[22] (llc_axi_slave_0)                          0.00       0.74 f
+  u_split/in_req[22] (llc_cross_split_0)                     0.00       0.74 f
+  u_split/U173/ZN (INVD1BWP7T40P140)                         0.04       0.78 r
+  u_split/U33/ZN (ND2D1BWP7T40P140)                          0.03       0.81 f
+  u_split/U39/ZN (INVD1BWP7T40P140)                          0.02       0.82 r
+  u_split/U38/ZN (NR2D1BWP7T40P140)                          0.01       0.83 f
+  u_split/U194/ZN (AOI22D1BWP7T40P140)                       0.02       0.85 r
+  u_split/U195/ZN (ND4D1BWP7T40P140)                         0.02       0.87 f
+  u_split/U36/ZN (AOI21D1BWP7T40P140)                        0.03       0.90 r
+  u_split/U20/Z (AO222D1BWP7T40P140)                         0.05       0.95 r
+  u_split/U4/ZN (ND2D2BWP7T40P140)                           0.05       1.00 f
+  u_split/U298/ZN (INVD1BWP7T40P140)                         0.02       1.02 r
+  u_split/U90/Z (AO222D1BWP7T40P140)                         0.04       1.06 r
+  u_split/out_req[320] (llc_cross_split_0)                   0.00       1.06 r
+  U28/ZN (INR3D1BWP7T40P140)                                 0.01       1.07 f
+  g_bank_0__u_rfifo/we (llc_fifo_DW372_DEPTH4_0)             0.00       1.07 f
+  g_bank_0__u_rfifo/U5/ZN (IND2D2BWP7T40P140)                0.01       1.08 r
+  g_bank_0__u_rfifo/U3/ZN (INVD2BWP7T40P140)                 0.01       1.09 f
+  g_bank_0__u_rfifo/U3382/Z (AN4D2BWP7T40P140)               0.62       1.72 f
+  g_bank_0__u_rfifo/U1505/ZN (MAOI22D1BWP7T40P140)           0.15       1.87 f
+  g_bank_0__u_rfifo/mem_reg_2__10_/D (DFQD2BWP7T40P140)      0.00       1.87 f
+  data arrival time                                                     1.87
+
+  clock clk (rise edge)                                      2.00       2.00
+  clock network delay (ideal)                                0.00       2.00
+  clock uncertainty                                         -0.10       1.90
+  g_bank_0__u_rfifo/mem_reg_2__10_/CP (DFQD2BWP7T40P140)     0.00       1.90 r
+  library setup time                                        -0.03       1.87
+  data required time                                                    1.87
+  -----------------------------------------------------------------------------
+  data required time                                                    1.87
+  data arrival time                                                    -1.87
+  -----------------------------------------------------------------------------
+  slack (MET)                                                           0.00
+
+
+  Startpoint: s_wvalid (input port clocked by clk)
+  Endpoint: g_bank_0__u_rfifo/mem_reg_2__11_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: max
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_fifo_DW372_DEPTH4_0 ZeroWireload     tcbn28hpcplusbwp7t40p140tt0p9v25c
+
+  Point                                                      Incr       Path
+  -----------------------------------------------------------------------------
+  clock clk (rise edge)                                      0.00       0.00
+  clock network delay (ideal)                                0.00       0.00
+  input external delay                                       0.60       0.60 f
+  s_wvalid (in)                                              0.00       0.60 f
+  u_slv/s_wvalid (llc_axi_slave_0)                           0.00       0.60 f
+  u_slv/U12/ZN (INVD1BWP7T40P140)                            0.03       0.63 r
+  u_slv/U171/ZN (AOI211D4BWP7T40P140)                        0.02       0.66 f
+  u_slv/U909/ZN (INVD1BWP7T40P140)                           0.05       0.71 r
+  u_slv/U885/ZN (AOI22D1BWP7T40P140)                         0.03       0.74 f
+  u_slv/req_o[22] (llc_axi_slave_0)                          0.00       0.74 f
+  u_split/in_req[22] (llc_cross_split_0)                     0.00       0.74 f
+  u_split/U173/ZN (INVD1BWP7T40P140)                         0.04       0.78 r
+  u_split/U33/ZN (ND2D1BWP7T40P140)                          0.03       0.81 f
+  u_split/U39/ZN (INVD1BWP7T40P140)                          0.02       0.82 r
+  u_split/U38/ZN (NR2D1BWP7T40P140)                          0.01       0.83 f
+  u_split/U194/ZN (AOI22D1BWP7T40P140)                       0.02       0.85 r
+  u_split/U195/ZN (ND4D1BWP7T40P140)                         0.02       0.87 f
+  u_split/U36/ZN (AOI21D1BWP7T40P140)                        0.03       0.90 r
+  u_split/U20/Z (AO222D1BWP7T40P140)                         0.05       0.95 r
+  u_split/U4/ZN (ND2D2BWP7T40P140)                           0.05       1.00 f
+  u_split/U298/ZN (INVD1BWP7T40P140)                         0.02       1.02 r
+  u_split/U90/Z (AO222D1BWP7T40P140)                         0.04       1.06 r
+  u_split/out_req[320] (llc_cross_split_0)                   0.00       1.06 r
+  U28/ZN (INR3D1BWP7T40P140)                                 0.01       1.07 f
+  g_bank_0__u_rfifo/we (llc_fifo_DW372_DEPTH4_0)             0.00       1.07 f
+  g_bank_0__u_rfifo/U5/ZN (IND2D2BWP7T40P140)                0.01       1.08 r
+  g_bank_0__u_rfifo/U3/ZN (INVD2BWP7T40P140)                 0.01       1.09 f
+  g_bank_0__u_rfifo/U3382/Z (AN4D2BWP7T40P140)               0.62       1.72 f
+  g_bank_0__u_rfifo/U1504/ZN (MAOI22D1BWP7T40P140)           0.15       1.87 f
+  g_bank_0__u_rfifo/mem_reg_2__11_/D (DFQD2BWP7T40P140)      0.00       1.87 f
+  data arrival time                                                     1.87
+
+  clock clk (rise edge)                                      2.00       2.00
+  clock network delay (ideal)                                0.00       2.00
+  clock uncertainty                                         -0.10       1.90
+  g_bank_0__u_rfifo/mem_reg_2__11_/CP (DFQD2BWP7T40P140)     0.00       1.90 r
+  library setup time                                        -0.03       1.87
+  data required time                                                    1.87
+  -----------------------------------------------------------------------------
+  data required time                                                    1.87
+  data arrival time                                                    -1.87
+  -----------------------------------------------------------------------------
+  slack (MET)                                                           0.00
+
+
+  Startpoint: s_wvalid (input port clocked by clk)
+  Endpoint: g_bank_0__u_rfifo/mem_reg_2__12_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: max
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_fifo_DW372_DEPTH4_0 ZeroWireload     tcbn28hpcplusbwp7t40p140tt0p9v25c
+
+  Point                                                      Incr       Path
+  -----------------------------------------------------------------------------
+  clock clk (rise edge)                                      0.00       0.00
+  clock network delay (ideal)                                0.00       0.00
+  input external delay                                       0.60       0.60 f
+  s_wvalid (in)                                              0.00       0.60 f
+  u_slv/s_wvalid (llc_axi_slave_0)                           0.00       0.60 f
+  u_slv/U12/ZN (INVD1BWP7T40P140)                            0.03       0.63 r
+  u_slv/U171/ZN (AOI211D4BWP7T40P140)                        0.02       0.66 f
+  u_slv/U909/ZN (INVD1BWP7T40P140)                           0.05       0.71 r
+  u_slv/U885/ZN (AOI22D1BWP7T40P140)                         0.03       0.74 f
+  u_slv/req_o[22] (llc_axi_slave_0)                          0.00       0.74 f
+  u_split/in_req[22] (llc_cross_split_0)                     0.00       0.74 f
+  u_split/U173/ZN (INVD1BWP7T40P140)                         0.04       0.78 r
+  u_split/U33/ZN (ND2D1BWP7T40P140)                          0.03       0.81 f
+  u_split/U39/ZN (INVD1BWP7T40P140)                          0.02       0.82 r
+  u_split/U38/ZN (NR2D1BWP7T40P140)                          0.01       0.83 f
+  u_split/U194/ZN (AOI22D1BWP7T40P140)                       0.02       0.85 r
+  u_split/U195/ZN (ND4D1BWP7T40P140)                         0.02       0.87 f
+  u_split/U36/ZN (AOI21D1BWP7T40P140)                        0.03       0.90 r
+  u_split/U20/Z (AO222D1BWP7T40P140)                         0.05       0.95 r
+  u_split/U4/ZN (ND2D2BWP7T40P140)                           0.05       1.00 f
+  u_split/U298/ZN (INVD1BWP7T40P140)                         0.02       1.02 r
+  u_split/U90/Z (AO222D1BWP7T40P140)                         0.04       1.06 r
+  u_split/out_req[320] (llc_cross_split_0)                   0.00       1.06 r
+  U28/ZN (INR3D1BWP7T40P140)                                 0.01       1.07 f
+  g_bank_0__u_rfifo/we (llc_fifo_DW372_DEPTH4_0)             0.00       1.07 f
+  g_bank_0__u_rfifo/U5/ZN (IND2D2BWP7T40P140)                0.01       1.08 r
+  g_bank_0__u_rfifo/U3/ZN (INVD2BWP7T40P140)                 0.01       1.09 f
+  g_bank_0__u_rfifo/U3382/Z (AN4D2BWP7T40P140)               0.62       1.72 f
+  g_bank_0__u_rfifo/U1503/ZN (MAOI22D1BWP7T40P140)           0.15       1.87 f
+  g_bank_0__u_rfifo/mem_reg_2__12_/D (DFQD2BWP7T40P140)      0.00       1.87 f
+  data arrival time                                                     1.87
+
+  clock clk (rise edge)                                      2.00       2.00
+  clock network delay (ideal)                                0.00       2.00
+  clock uncertainty                                         -0.10       1.90
+  g_bank_0__u_rfifo/mem_reg_2__12_/CP (DFQD2BWP7T40P140)     0.00       1.90 r
+  library setup time                                        -0.03       1.87
+  data required time                                                    1.87
+  -----------------------------------------------------------------------------
+  data required time                                                    1.87
+  data arrival time                                                    -1.87
+  -----------------------------------------------------------------------------
+  slack (MET)                                                           0.00
+
+
+  Startpoint: s_wvalid (input port clocked by clk)
+  Endpoint: g_bank_0__u_rfifo/mem_reg_2__13_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: max
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_fifo_DW372_DEPTH4_0 ZeroWireload     tcbn28hpcplusbwp7t40p140tt0p9v25c
+
+  Point                                                      Incr       Path
+  -----------------------------------------------------------------------------
+  clock clk (rise edge)                                      0.00       0.00
+  clock network delay (ideal)                                0.00       0.00
+  input external delay                                       0.60       0.60 f
+  s_wvalid (in)                                              0.00       0.60 f
+  u_slv/s_wvalid (llc_axi_slave_0)                           0.00       0.60 f
+  u_slv/U12/ZN (INVD1BWP7T40P140)                            0.03       0.63 r
+  u_slv/U171/ZN (AOI211D4BWP7T40P140)                        0.02       0.66 f
+  u_slv/U909/ZN (INVD1BWP7T40P140)                           0.05       0.71 r
+  u_slv/U885/ZN (AOI22D1BWP7T40P140)                         0.03       0.74 f
+  u_slv/req_o[22] (llc_axi_slave_0)                          0.00       0.74 f
+  u_split/in_req[22] (llc_cross_split_0)                     0.00       0.74 f
+  u_split/U173/ZN (INVD1BWP7T40P140)                         0.04       0.78 r
+  u_split/U33/ZN (ND2D1BWP7T40P140)                          0.03       0.81 f
+  u_split/U39/ZN (INVD1BWP7T40P140)                          0.02       0.82 r
+  u_split/U38/ZN (NR2D1BWP7T40P140)                          0.01       0.83 f
+  u_split/U194/ZN (AOI22D1BWP7T40P140)                       0.02       0.85 r
+  u_split/U195/ZN (ND4D1BWP7T40P140)                         0.02       0.87 f
+  u_split/U36/ZN (AOI21D1BWP7T40P140)                        0.03       0.90 r
+  u_split/U20/Z (AO222D1BWP7T40P140)                         0.05       0.95 r
+  u_split/U4/ZN (ND2D2BWP7T40P140)                           0.05       1.00 f
+  u_split/U298/ZN (INVD1BWP7T40P140)                         0.02       1.02 r
+  u_split/U90/Z (AO222D1BWP7T40P140)                         0.04       1.06 r
+  u_split/out_req[320] (llc_cross_split_0)                   0.00       1.06 r
+  U28/ZN (INR3D1BWP7T40P140)                                 0.01       1.07 f
+  g_bank_0__u_rfifo/we (llc_fifo_DW372_DEPTH4_0)             0.00       1.07 f
+  g_bank_0__u_rfifo/U5/ZN (IND2D2BWP7T40P140)                0.01       1.08 r
+  g_bank_0__u_rfifo/U3/ZN (INVD2BWP7T40P140)                 0.01       1.09 f
+  g_bank_0__u_rfifo/U3382/Z (AN4D2BWP7T40P140)               0.62       1.72 f
+  g_bank_0__u_rfifo/U1502/ZN (MAOI22D1BWP7T40P140)           0.15       1.87 f
+  g_bank_0__u_rfifo/mem_reg_2__13_/D (DFQD2BWP7T40P140)      0.00       1.87 f
+  data arrival time                                                     1.87
+
+  clock clk (rise edge)                                      2.00       2.00
+  clock network delay (ideal)                                0.00       2.00
+  clock uncertainty                                         -0.10       1.90
+  g_bank_0__u_rfifo/mem_reg_2__13_/CP (DFQD2BWP7T40P140)     0.00       1.90 r
+  library setup time                                        -0.03       1.87
+  data required time                                                    1.87
+  -----------------------------------------------------------------------------
+  data required time                                                    1.87
+  data arrival time                                                    -1.87
+  -----------------------------------------------------------------------------
+  slack (MET)                                                           0.00
+
+
+  Startpoint: s_wvalid (input port clocked by clk)
+  Endpoint: g_bank_0__u_rfifo/mem_reg_2__14_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: max
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_fifo_DW372_DEPTH4_0 ZeroWireload     tcbn28hpcplusbwp7t40p140tt0p9v25c
+
+  Point                                                      Incr       Path
+  -----------------------------------------------------------------------------
+  clock clk (rise edge)                                      0.00       0.00
+  clock network delay (ideal)                                0.00       0.00
+  input external delay                                       0.60       0.60 f
+  s_wvalid (in)                                              0.00       0.60 f
+  u_slv/s_wvalid (llc_axi_slave_0)                           0.00       0.60 f
+  u_slv/U12/ZN (INVD1BWP7T40P140)                            0.03       0.63 r
+  u_slv/U171/ZN (AOI211D4BWP7T40P140)                        0.02       0.66 f
+  u_slv/U909/ZN (INVD1BWP7T40P140)                           0.05       0.71 r
+  u_slv/U885/ZN (AOI22D1BWP7T40P140)                         0.03       0.74 f
+  u_slv/req_o[22] (llc_axi_slave_0)                          0.00       0.74 f
+  u_split/in_req[22] (llc_cross_split_0)                     0.00       0.74 f
+  u_split/U173/ZN (INVD1BWP7T40P140)                         0.04       0.78 r
+  u_split/U33/ZN (ND2D1BWP7T40P140)                          0.03       0.81 f
+  u_split/U39/ZN (INVD1BWP7T40P140)                          0.02       0.82 r
+  u_split/U38/ZN (NR2D1BWP7T40P140)                          0.01       0.83 f
+  u_split/U194/ZN (AOI22D1BWP7T40P140)                       0.02       0.85 r
+  u_split/U195/ZN (ND4D1BWP7T40P140)                         0.02       0.87 f
+  u_split/U36/ZN (AOI21D1BWP7T40P140)                        0.03       0.90 r
+  u_split/U20/Z (AO222D1BWP7T40P140)                         0.05       0.95 r
+  u_split/U4/ZN (ND2D2BWP7T40P140)                           0.05       1.00 f
+  u_split/U298/ZN (INVD1BWP7T40P140)                         0.02       1.02 r
+  u_split/U90/Z (AO222D1BWP7T40P140)                         0.04       1.06 r
+  u_split/out_req[320] (llc_cross_split_0)                   0.00       1.06 r
+  U28/ZN (INR3D1BWP7T40P140)                                 0.01       1.07 f
+  g_bank_0__u_rfifo/we (llc_fifo_DW372_DEPTH4_0)             0.00       1.07 f
+  g_bank_0__u_rfifo/U5/ZN (IND2D2BWP7T40P140)                0.01       1.08 r
+  g_bank_0__u_rfifo/U3/ZN (INVD2BWP7T40P140)                 0.01       1.09 f
+  g_bank_0__u_rfifo/U3382/Z (AN4D2BWP7T40P140)               0.62       1.72 f
+  g_bank_0__u_rfifo/U1501/ZN (MAOI22D1BWP7T40P140)           0.15       1.87 f
+  g_bank_0__u_rfifo/mem_reg_2__14_/D (DFQD2BWP7T40P140)      0.00       1.87 f
+  data arrival time                                                     1.87
+
+  clock clk (rise edge)                                      2.00       2.00
+  clock network delay (ideal)                                0.00       2.00
+  clock uncertainty                                         -0.10       1.90
+  g_bank_0__u_rfifo/mem_reg_2__14_/CP (DFQD2BWP7T40P140)     0.00       1.90 r
+  library setup time                                        -0.03       1.87
+  data required time                                                    1.87
+  -----------------------------------------------------------------------------
+  data required time                                                    1.87
+  data arrival time                                                    -1.87
+  -----------------------------------------------------------------------------
+  slack (MET)                                                           0.00
+
+
+  Startpoint: s_wvalid (input port clocked by clk)
+  Endpoint: g_bank_0__u_rfifo/mem_reg_2__15_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: max
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_fifo_DW372_DEPTH4_0 ZeroWireload     tcbn28hpcplusbwp7t40p140tt0p9v25c
+
+  Point                                                      Incr       Path
+  -----------------------------------------------------------------------------
+  clock clk (rise edge)                                      0.00       0.00
+  clock network delay (ideal)                                0.00       0.00
+  input external delay                                       0.60       0.60 f
+  s_wvalid (in)                                              0.00       0.60 f
+  u_slv/s_wvalid (llc_axi_slave_0)                           0.00       0.60 f
+  u_slv/U12/ZN (INVD1BWP7T40P140)                            0.03       0.63 r
+  u_slv/U171/ZN (AOI211D4BWP7T40P140)                        0.02       0.66 f
+  u_slv/U909/ZN (INVD1BWP7T40P140)                           0.05       0.71 r
+  u_slv/U885/ZN (AOI22D1BWP7T40P140)                         0.03       0.74 f
+  u_slv/req_o[22] (llc_axi_slave_0)                          0.00       0.74 f
+  u_split/in_req[22] (llc_cross_split_0)                     0.00       0.74 f
+  u_split/U173/ZN (INVD1BWP7T40P140)                         0.04       0.78 r
+  u_split/U33/ZN (ND2D1BWP7T40P140)                          0.03       0.81 f
+  u_split/U39/ZN (INVD1BWP7T40P140)                          0.02       0.82 r
+  u_split/U38/ZN (NR2D1BWP7T40P140)                          0.01       0.83 f
+  u_split/U194/ZN (AOI22D1BWP7T40P140)                       0.02       0.85 r
+  u_split/U195/ZN (ND4D1BWP7T40P140)                         0.02       0.87 f
+  u_split/U36/ZN (AOI21D1BWP7T40P140)                        0.03       0.90 r
+  u_split/U20/Z (AO222D1BWP7T40P140)                         0.05       0.95 r
+  u_split/U4/ZN (ND2D2BWP7T40P140)                           0.05       1.00 f
+  u_split/U298/ZN (INVD1BWP7T40P140)                         0.02       1.02 r
+  u_split/U90/Z (AO222D1BWP7T40P140)                         0.04       1.06 r
+  u_split/out_req[320] (llc_cross_split_0)                   0.00       1.06 r
+  U28/ZN (INR3D1BWP7T40P140)                                 0.01       1.07 f
+  g_bank_0__u_rfifo/we (llc_fifo_DW372_DEPTH4_0)             0.00       1.07 f
+  g_bank_0__u_rfifo/U5/ZN (IND2D2BWP7T40P140)                0.01       1.08 r
+  g_bank_0__u_rfifo/U3/ZN (INVD2BWP7T40P140)                 0.01       1.09 f
+  g_bank_0__u_rfifo/U3382/Z (AN4D2BWP7T40P140)               0.62       1.72 f
+  g_bank_0__u_rfifo/U1500/ZN (MAOI22D1BWP7T40P140)           0.15       1.87 f
+  g_bank_0__u_rfifo/mem_reg_2__15_/D (DFQD2BWP7T40P140)      0.00       1.87 f
+  data arrival time                                                     1.87
+
+  clock clk (rise edge)                                      2.00       2.00
+  clock network delay (ideal)                                0.00       2.00
+  clock uncertainty                                         -0.10       1.90
+  g_bank_0__u_rfifo/mem_reg_2__15_/CP (DFQD2BWP7T40P140)     0.00       1.90 r
+  library setup time                                        -0.03       1.87
+  data required time                                                    1.87
+  -----------------------------------------------------------------------------
+  data required time                                                    1.87
+  data arrival time                                                    -1.87
+  -----------------------------------------------------------------------------
+  slack (MET)                                                           0.00
+
+
+  Startpoint: s_wvalid (input port clocked by clk)
+  Endpoint: g_bank_0__u_rfifo/mem_reg_2__16_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: max
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_fifo_DW372_DEPTH4_0 ZeroWireload     tcbn28hpcplusbwp7t40p140tt0p9v25c
+
+  Point                                                      Incr       Path
+  -----------------------------------------------------------------------------
+  clock clk (rise edge)                                      0.00       0.00
+  clock network delay (ideal)                                0.00       0.00
+  input external delay                                       0.60       0.60 f
+  s_wvalid (in)                                              0.00       0.60 f
+  u_slv/s_wvalid (llc_axi_slave_0)                           0.00       0.60 f
+  u_slv/U12/ZN (INVD1BWP7T40P140)                            0.03       0.63 r
+  u_slv/U171/ZN (AOI211D4BWP7T40P140)                        0.02       0.66 f
+  u_slv/U909/ZN (INVD1BWP7T40P140)                           0.05       0.71 r
+  u_slv/U885/ZN (AOI22D1BWP7T40P140)                         0.03       0.74 f
+  u_slv/req_o[22] (llc_axi_slave_0)                          0.00       0.74 f
+  u_split/in_req[22] (llc_cross_split_0)                     0.00       0.74 f
+  u_split/U173/ZN (INVD1BWP7T40P140)                         0.04       0.78 r
+  u_split/U33/ZN (ND2D1BWP7T40P140)                          0.03       0.81 f
+  u_split/U39/ZN (INVD1BWP7T40P140)                          0.02       0.82 r
+  u_split/U38/ZN (NR2D1BWP7T40P140)                          0.01       0.83 f
+  u_split/U194/ZN (AOI22D1BWP7T40P140)                       0.02       0.85 r
+  u_split/U195/ZN (ND4D1BWP7T40P140)                         0.02       0.87 f
+  u_split/U36/ZN (AOI21D1BWP7T40P140)                        0.03       0.90 r
+  u_split/U20/Z (AO222D1BWP7T40P140)                         0.05       0.95 r
+  u_split/U4/ZN (ND2D2BWP7T40P140)                           0.05       1.00 f
+  u_split/U298/ZN (INVD1BWP7T40P140)                         0.02       1.02 r
+  u_split/U90/Z (AO222D1BWP7T40P140)                         0.04       1.06 r
+  u_split/out_req[320] (llc_cross_split_0)                   0.00       1.06 r
+  U28/ZN (INR3D1BWP7T40P140)                                 0.01       1.07 f
+  g_bank_0__u_rfifo/we (llc_fifo_DW372_DEPTH4_0)             0.00       1.07 f
+  g_bank_0__u_rfifo/U5/ZN (IND2D2BWP7T40P140)                0.01       1.08 r
+  g_bank_0__u_rfifo/U3/ZN (INVD2BWP7T40P140)                 0.01       1.09 f
+  g_bank_0__u_rfifo/U3382/Z (AN4D2BWP7T40P140)               0.62       1.72 f
+  g_bank_0__u_rfifo/U1499/ZN (MAOI22D1BWP7T40P140)           0.15       1.87 f
+  g_bank_0__u_rfifo/mem_reg_2__16_/D (DFQD2BWP7T40P140)      0.00       1.87 f
+  data arrival time                                                     1.87
+
+  clock clk (rise edge)                                      2.00       2.00
+  clock network delay (ideal)                                0.00       2.00
+  clock uncertainty                                         -0.10       1.90
+  g_bank_0__u_rfifo/mem_reg_2__16_/CP (DFQD2BWP7T40P140)     0.00       1.90 r
+  library setup time                                        -0.03       1.87
+  data required time                                                    1.87
+  -----------------------------------------------------------------------------
+  data required time                                                    1.87
+  data arrival time                                                    -1.87
+  -----------------------------------------------------------------------------
+  slack (MET)                                                           0.00
+
+
+  Startpoint: s_wvalid (input port clocked by clk)
+  Endpoint: g_bank_0__u_rfifo/mem_reg_2__17_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: max
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_fifo_DW372_DEPTH4_0 ZeroWireload     tcbn28hpcplusbwp7t40p140tt0p9v25c
+
+  Point                                                      Incr       Path
+  -----------------------------------------------------------------------------
+  clock clk (rise edge)                                      0.00       0.00
+  clock network delay (ideal)                                0.00       0.00
+  input external delay                                       0.60       0.60 f
+  s_wvalid (in)                                              0.00       0.60 f
+  u_slv/s_wvalid (llc_axi_slave_0)                           0.00       0.60 f
+  u_slv/U12/ZN (INVD1BWP7T40P140)                            0.03       0.63 r
+  u_slv/U171/ZN (AOI211D4BWP7T40P140)                        0.02       0.66 f
+  u_slv/U909/ZN (INVD1BWP7T40P140)                           0.05       0.71 r
+  u_slv/U885/ZN (AOI22D1BWP7T40P140)                         0.03       0.74 f
+  u_slv/req_o[22] (llc_axi_slave_0)                          0.00       0.74 f
+  u_split/in_req[22] (llc_cross_split_0)                     0.00       0.74 f
+  u_split/U173/ZN (INVD1BWP7T40P140)                         0.04       0.78 r
+  u_split/U33/ZN (ND2D1BWP7T40P140)                          0.03       0.81 f
+  u_split/U39/ZN (INVD1BWP7T40P140)                          0.02       0.82 r
+  u_split/U38/ZN (NR2D1BWP7T40P140)                          0.01       0.83 f
+  u_split/U194/ZN (AOI22D1BWP7T40P140)                       0.02       0.85 r
+  u_split/U195/ZN (ND4D1BWP7T40P140)                         0.02       0.87 f
+  u_split/U36/ZN (AOI21D1BWP7T40P140)                        0.03       0.90 r
+  u_split/U20/Z (AO222D1BWP7T40P140)                         0.05       0.95 r
+  u_split/U4/ZN (ND2D2BWP7T40P140)                           0.05       1.00 f
+  u_split/U298/ZN (INVD1BWP7T40P140)                         0.02       1.02 r
+  u_split/U90/Z (AO222D1BWP7T40P140)                         0.04       1.06 r
+  u_split/out_req[320] (llc_cross_split_0)                   0.00       1.06 r
+  U28/ZN (INR3D1BWP7T40P140)                                 0.01       1.07 f
+  g_bank_0__u_rfifo/we (llc_fifo_DW372_DEPTH4_0)             0.00       1.07 f
+  g_bank_0__u_rfifo/U5/ZN (IND2D2BWP7T40P140)                0.01       1.08 r
+  g_bank_0__u_rfifo/U3/ZN (INVD2BWP7T40P140)                 0.01       1.09 f
+  g_bank_0__u_rfifo/U3382/Z (AN4D2BWP7T40P140)               0.62       1.72 f
+  g_bank_0__u_rfifo/U1498/ZN (MAOI22D1BWP7T40P140)           0.15       1.87 f
+  g_bank_0__u_rfifo/mem_reg_2__17_/D (DFQD2BWP7T40P140)      0.00       1.87 f
+  data arrival time                                                     1.87
+
+  clock clk (rise edge)                                      2.00       2.00
+  clock network delay (ideal)                                0.00       2.00
+  clock uncertainty                                         -0.10       1.90
+  g_bank_0__u_rfifo/mem_reg_2__17_/CP (DFQD2BWP7T40P140)     0.00       1.90 r
+  library setup time                                        -0.03       1.87
+  data required time                                                    1.87
+  -----------------------------------------------------------------------------
+  data required time                                                    1.87
+  data arrival time                                                    -1.87
+  -----------------------------------------------------------------------------
+  slack (MET)                                                           0.00
+
+
+  Startpoint: s_wvalid (input port clocked by clk)
+  Endpoint: g_bank_0__u_rfifo/mem_reg_2__19_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: max
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_fifo_DW372_DEPTH4_0 ZeroWireload     tcbn28hpcplusbwp7t40p140tt0p9v25c
+
+  Point                                                      Incr       Path
+  -----------------------------------------------------------------------------
+  clock clk (rise edge)                                      0.00       0.00
+  clock network delay (ideal)                                0.00       0.00
+  input external delay                                       0.60       0.60 f
+  s_wvalid (in)                                              0.00       0.60 f
+  u_slv/s_wvalid (llc_axi_slave_0)                           0.00       0.60 f
+  u_slv/U12/ZN (INVD1BWP7T40P140)                            0.03       0.63 r
+  u_slv/U171/ZN (AOI211D4BWP7T40P140)                        0.02       0.66 f
+  u_slv/U909/ZN (INVD1BWP7T40P140)                           0.05       0.71 r
+  u_slv/U885/ZN (AOI22D1BWP7T40P140)                         0.03       0.74 f
+  u_slv/req_o[22] (llc_axi_slave_0)                          0.00       0.74 f
+  u_split/in_req[22] (llc_cross_split_0)                     0.00       0.74 f
+  u_split/U173/ZN (INVD1BWP7T40P140)                         0.04       0.78 r
+  u_split/U33/ZN (ND2D1BWP7T40P140)                          0.03       0.81 f
+  u_split/U39/ZN (INVD1BWP7T40P140)                          0.02       0.82 r
+  u_split/U38/ZN (NR2D1BWP7T40P140)                          0.01       0.83 f
+  u_split/U194/ZN (AOI22D1BWP7T40P140)                       0.02       0.85 r
+  u_split/U195/ZN (ND4D1BWP7T40P140)                         0.02       0.87 f
+  u_split/U36/ZN (AOI21D1BWP7T40P140)                        0.03       0.90 r
+  u_split/U20/Z (AO222D1BWP7T40P140)                         0.05       0.95 r
+  u_split/U4/ZN (ND2D2BWP7T40P140)                           0.05       1.00 f
+  u_split/U298/ZN (INVD1BWP7T40P140)                         0.02       1.02 r
+  u_split/U90/Z (AO222D1BWP7T40P140)                         0.04       1.06 r
+  u_split/out_req[320] (llc_cross_split_0)                   0.00       1.06 r
+  U28/ZN (INR3D1BWP7T40P140)                                 0.01       1.07 f
+  g_bank_0__u_rfifo/we (llc_fifo_DW372_DEPTH4_0)             0.00       1.07 f
+  g_bank_0__u_rfifo/U5/ZN (IND2D2BWP7T40P140)                0.01       1.08 r
+  g_bank_0__u_rfifo/U3/ZN (INVD2BWP7T40P140)                 0.01       1.09 f
+  g_bank_0__u_rfifo/U3382/Z (AN4D2BWP7T40P140)               0.62       1.72 f
+  g_bank_0__u_rfifo/U1497/ZN (MAOI22D1BWP7T40P140)           0.15       1.87 f
+  g_bank_0__u_rfifo/mem_reg_2__19_/D (DFQD2BWP7T40P140)      0.00       1.87 f
+  data arrival time                                                     1.87
+
+  clock clk (rise edge)                                      2.00       2.00
+  clock network delay (ideal)                                0.00       2.00
+  clock uncertainty                                         -0.10       1.90
+  g_bank_0__u_rfifo/mem_reg_2__19_/CP (DFQD2BWP7T40P140)     0.00       1.90 r
+  library setup time                                        -0.03       1.87
+  data required time                                                    1.87
+  -----------------------------------------------------------------------------
+  data required time                                                    1.87
+  data arrival time                                                    -1.87
+  -----------------------------------------------------------------------------
+  slack (MET)                                                           0.00
+
+
+  Startpoint: s_wvalid (input port clocked by clk)
+  Endpoint: g_bank_0__u_rfifo/mem_reg_2__20_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: max
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_fifo_DW372_DEPTH4_0 ZeroWireload     tcbn28hpcplusbwp7t40p140tt0p9v25c
+
+  Point                                                      Incr       Path
+  -----------------------------------------------------------------------------
+  clock clk (rise edge)                                      0.00       0.00
+  clock network delay (ideal)                                0.00       0.00
+  input external delay                                       0.60       0.60 f
+  s_wvalid (in)                                              0.00       0.60 f
+  u_slv/s_wvalid (llc_axi_slave_0)                           0.00       0.60 f
+  u_slv/U12/ZN (INVD1BWP7T40P140)                            0.03       0.63 r
+  u_slv/U171/ZN (AOI211D4BWP7T40P140)                        0.02       0.66 f
+  u_slv/U909/ZN (INVD1BWP7T40P140)                           0.05       0.71 r
+  u_slv/U885/ZN (AOI22D1BWP7T40P140)                         0.03       0.74 f
+  u_slv/req_o[22] (llc_axi_slave_0)                          0.00       0.74 f
+  u_split/in_req[22] (llc_cross_split_0)                     0.00       0.74 f
+  u_split/U173/ZN (INVD1BWP7T40P140)                         0.04       0.78 r
+  u_split/U33/ZN (ND2D1BWP7T40P140)                          0.03       0.81 f
+  u_split/U39/ZN (INVD1BWP7T40P140)                          0.02       0.82 r
+  u_split/U38/ZN (NR2D1BWP7T40P140)                          0.01       0.83 f
+  u_split/U194/ZN (AOI22D1BWP7T40P140)                       0.02       0.85 r
+  u_split/U195/ZN (ND4D1BWP7T40P140)                         0.02       0.87 f
+  u_split/U36/ZN (AOI21D1BWP7T40P140)                        0.03       0.90 r
+  u_split/U20/Z (AO222D1BWP7T40P140)                         0.05       0.95 r
+  u_split/U4/ZN (ND2D2BWP7T40P140)                           0.05       1.00 f
+  u_split/U298/ZN (INVD1BWP7T40P140)                         0.02       1.02 r
+  u_split/U90/Z (AO222D1BWP7T40P140)                         0.04       1.06 r
+  u_split/out_req[320] (llc_cross_split_0)                   0.00       1.06 r
+  U28/ZN (INR3D1BWP7T40P140)                                 0.01       1.07 f
+  g_bank_0__u_rfifo/we (llc_fifo_DW372_DEPTH4_0)             0.00       1.07 f
+  g_bank_0__u_rfifo/U5/ZN (IND2D2BWP7T40P140)                0.01       1.08 r
+  g_bank_0__u_rfifo/U3/ZN (INVD2BWP7T40P140)                 0.01       1.09 f
+  g_bank_0__u_rfifo/U3382/Z (AN4D2BWP7T40P140)               0.62       1.72 f
+  g_bank_0__u_rfifo/U1496/ZN (MAOI22D1BWP7T40P140)           0.15       1.87 f
+  g_bank_0__u_rfifo/mem_reg_2__20_/D (DFQD2BWP7T40P140)      0.00       1.87 f
+  data arrival time                                                     1.87
+
+  clock clk (rise edge)                                      2.00       2.00
+  clock network delay (ideal)                                0.00       2.00
+  clock uncertainty                                         -0.10       1.90
+  g_bank_0__u_rfifo/mem_reg_2__20_/CP (DFQD2BWP7T40P140)     0.00       1.90 r
+  library setup time                                        -0.03       1.87
+  data required time                                                    1.87
+  -----------------------------------------------------------------------------
+  data required time                                                    1.87
+  data arrival time                                                    -1.87
+  -----------------------------------------------------------------------------
+  slack (MET)                                                           0.00
+
+
+  Startpoint: s_wvalid (input port clocked by clk)
+  Endpoint: g_bank_0__u_rfifo/mem_reg_2__21_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: max
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_fifo_DW372_DEPTH4_0 ZeroWireload     tcbn28hpcplusbwp7t40p140tt0p9v25c
+
+  Point                                                      Incr       Path
+  -----------------------------------------------------------------------------
+  clock clk (rise edge)                                      0.00       0.00
+  clock network delay (ideal)                                0.00       0.00
+  input external delay                                       0.60       0.60 f
+  s_wvalid (in)                                              0.00       0.60 f
+  u_slv/s_wvalid (llc_axi_slave_0)                           0.00       0.60 f
+  u_slv/U12/ZN (INVD1BWP7T40P140)                            0.03       0.63 r
+  u_slv/U171/ZN (AOI211D4BWP7T40P140)                        0.02       0.66 f
+  u_slv/U909/ZN (INVD1BWP7T40P140)                           0.05       0.71 r
+  u_slv/U885/ZN (AOI22D1BWP7T40P140)                         0.03       0.74 f
+  u_slv/req_o[22] (llc_axi_slave_0)                          0.00       0.74 f
+  u_split/in_req[22] (llc_cross_split_0)                     0.00       0.74 f
+  u_split/U173/ZN (INVD1BWP7T40P140)                         0.04       0.78 r
+  u_split/U33/ZN (ND2D1BWP7T40P140)                          0.03       0.81 f
+  u_split/U39/ZN (INVD1BWP7T40P140)                          0.02       0.82 r
+  u_split/U38/ZN (NR2D1BWP7T40P140)                          0.01       0.83 f
+  u_split/U194/ZN (AOI22D1BWP7T40P140)                       0.02       0.85 r
+  u_split/U195/ZN (ND4D1BWP7T40P140)                         0.02       0.87 f
+  u_split/U36/ZN (AOI21D1BWP7T40P140)                        0.03       0.90 r
+  u_split/U20/Z (AO222D1BWP7T40P140)                         0.05       0.95 r
+  u_split/U4/ZN (ND2D2BWP7T40P140)                           0.05       1.00 f
+  u_split/U298/ZN (INVD1BWP7T40P140)                         0.02       1.02 r
+  u_split/U90/Z (AO222D1BWP7T40P140)                         0.04       1.06 r
+  u_split/out_req[320] (llc_cross_split_0)                   0.00       1.06 r
+  U28/ZN (INR3D1BWP7T40P140)                                 0.01       1.07 f
+  g_bank_0__u_rfifo/we (llc_fifo_DW372_DEPTH4_0)             0.00       1.07 f
+  g_bank_0__u_rfifo/U5/ZN (IND2D2BWP7T40P140)                0.01       1.08 r
+  g_bank_0__u_rfifo/U3/ZN (INVD2BWP7T40P140)                 0.01       1.09 f
+  g_bank_0__u_rfifo/U3382/Z (AN4D2BWP7T40P140)               0.62       1.72 f
+  g_bank_0__u_rfifo/U1495/ZN (MAOI22D1BWP7T40P140)           0.15       1.87 f
+  g_bank_0__u_rfifo/mem_reg_2__21_/D (DFQD2BWP7T40P140)      0.00       1.87 f
+  data arrival time                                                     1.87
+
+  clock clk (rise edge)                                      2.00       2.00
+  clock network delay (ideal)                                0.00       2.00
+  clock uncertainty                                         -0.10       1.90
+  g_bank_0__u_rfifo/mem_reg_2__21_/CP (DFQD2BWP7T40P140)     0.00       1.90 r
+  library setup time                                        -0.03       1.87
+  data required time                                                    1.87
+  -----------------------------------------------------------------------------
+  data required time                                                    1.87
+  data arrival time                                                    -1.87
+  -----------------------------------------------------------------------------
+  slack (MET)                                                           0.00
+
+
+  Startpoint: s_wvalid (input port clocked by clk)
+  Endpoint: g_bank_0__u_rfifo/mem_reg_2__22_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: max
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_fifo_DW372_DEPTH4_0 ZeroWireload     tcbn28hpcplusbwp7t40p140tt0p9v25c
+
+  Point                                                      Incr       Path
+  -----------------------------------------------------------------------------
+  clock clk (rise edge)                                      0.00       0.00
+  clock network delay (ideal)                                0.00       0.00
+  input external delay                                       0.60       0.60 f
+  s_wvalid (in)                                              0.00       0.60 f
+  u_slv/s_wvalid (llc_axi_slave_0)                           0.00       0.60 f
+  u_slv/U12/ZN (INVD1BWP7T40P140)                            0.03       0.63 r
+  u_slv/U171/ZN (AOI211D4BWP7T40P140)                        0.02       0.66 f
+  u_slv/U909/ZN (INVD1BWP7T40P140)                           0.05       0.71 r
+  u_slv/U885/ZN (AOI22D1BWP7T40P140)                         0.03       0.74 f
+  u_slv/req_o[22] (llc_axi_slave_0)                          0.00       0.74 f
+  u_split/in_req[22] (llc_cross_split_0)                     0.00       0.74 f
+  u_split/U173/ZN (INVD1BWP7T40P140)                         0.04       0.78 r
+  u_split/U33/ZN (ND2D1BWP7T40P140)                          0.03       0.81 f
+  u_split/U39/ZN (INVD1BWP7T40P140)                          0.02       0.82 r
+  u_split/U38/ZN (NR2D1BWP7T40P140)                          0.01       0.83 f
+  u_split/U194/ZN (AOI22D1BWP7T40P140)                       0.02       0.85 r
+  u_split/U195/ZN (ND4D1BWP7T40P140)                         0.02       0.87 f
+  u_split/U36/ZN (AOI21D1BWP7T40P140)                        0.03       0.90 r
+  u_split/U20/Z (AO222D1BWP7T40P140)                         0.05       0.95 r
+  u_split/U4/ZN (ND2D2BWP7T40P140)                           0.05       1.00 f
+  u_split/U298/ZN (INVD1BWP7T40P140)                         0.02       1.02 r
+  u_split/U90/Z (AO222D1BWP7T40P140)                         0.04       1.06 r
+  u_split/out_req[320] (llc_cross_split_0)                   0.00       1.06 r
+  U28/ZN (INR3D1BWP7T40P140)                                 0.01       1.07 f
+  g_bank_0__u_rfifo/we (llc_fifo_DW372_DEPTH4_0)             0.00       1.07 f
+  g_bank_0__u_rfifo/U5/ZN (IND2D2BWP7T40P140)                0.01       1.08 r
+  g_bank_0__u_rfifo/U3/ZN (INVD2BWP7T40P140)                 0.01       1.09 f
+  g_bank_0__u_rfifo/U3382/Z (AN4D2BWP7T40P140)               0.62       1.72 f
+  g_bank_0__u_rfifo/U1494/ZN (MAOI22D1BWP7T40P140)           0.15       1.87 f
+  g_bank_0__u_rfifo/mem_reg_2__22_/D (DFQD2BWP7T40P140)      0.00       1.87 f
+  data arrival time                                                     1.87
+
+  clock clk (rise edge)                                      2.00       2.00
+  clock network delay (ideal)                                0.00       2.00
+  clock uncertainty                                         -0.10       1.90
+  g_bank_0__u_rfifo/mem_reg_2__22_/CP (DFQD2BWP7T40P140)     0.00       1.90 r
+  library setup time                                        -0.03       1.87
+  data required time                                                    1.87
+  -----------------------------------------------------------------------------
+  data required time                                                    1.87
+  data arrival time                                                    -1.87
+  -----------------------------------------------------------------------------
+  slack (MET)                                                           0.00
+
+
+  Startpoint: s_wvalid (input port clocked by clk)
+  Endpoint: g_bank_0__u_rfifo/mem_reg_2__23_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: max
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_fifo_DW372_DEPTH4_0 ZeroWireload     tcbn28hpcplusbwp7t40p140tt0p9v25c
+
+  Point                                                      Incr       Path
+  -----------------------------------------------------------------------------
+  clock clk (rise edge)                                      0.00       0.00
+  clock network delay (ideal)                                0.00       0.00
+  input external delay                                       0.60       0.60 f
+  s_wvalid (in)                                              0.00       0.60 f
+  u_slv/s_wvalid (llc_axi_slave_0)                           0.00       0.60 f
+  u_slv/U12/ZN (INVD1BWP7T40P140)                            0.03       0.63 r
+  u_slv/U171/ZN (AOI211D4BWP7T40P140)                        0.02       0.66 f
+  u_slv/U909/ZN (INVD1BWP7T40P140)                           0.05       0.71 r
+  u_slv/U885/ZN (AOI22D1BWP7T40P140)                         0.03       0.74 f
+  u_slv/req_o[22] (llc_axi_slave_0)                          0.00       0.74 f
+  u_split/in_req[22] (llc_cross_split_0)                     0.00       0.74 f
+  u_split/U173/ZN (INVD1BWP7T40P140)                         0.04       0.78 r
+  u_split/U33/ZN (ND2D1BWP7T40P140)                          0.03       0.81 f
+  u_split/U39/ZN (INVD1BWP7T40P140)                          0.02       0.82 r
+  u_split/U38/ZN (NR2D1BWP7T40P140)                          0.01       0.83 f
+  u_split/U194/ZN (AOI22D1BWP7T40P140)                       0.02       0.85 r
+  u_split/U195/ZN (ND4D1BWP7T40P140)                         0.02       0.87 f
+  u_split/U36/ZN (AOI21D1BWP7T40P140)                        0.03       0.90 r
+  u_split/U20/Z (AO222D1BWP7T40P140)                         0.05       0.95 r
+  u_split/U4/ZN (ND2D2BWP7T40P140)                           0.05       1.00 f
+  u_split/U298/ZN (INVD1BWP7T40P140)                         0.02       1.02 r
+  u_split/U90/Z (AO222D1BWP7T40P140)                         0.04       1.06 r
+  u_split/out_req[320] (llc_cross_split_0)                   0.00       1.06 r
+  U28/ZN (INR3D1BWP7T40P140)                                 0.01       1.07 f
+  g_bank_0__u_rfifo/we (llc_fifo_DW372_DEPTH4_0)             0.00       1.07 f
+  g_bank_0__u_rfifo/U5/ZN (IND2D2BWP7T40P140)                0.01       1.08 r
+  g_bank_0__u_rfifo/U3/ZN (INVD2BWP7T40P140)                 0.01       1.09 f
+  g_bank_0__u_rfifo/U3382/Z (AN4D2BWP7T40P140)               0.62       1.72 f
+  g_bank_0__u_rfifo/U1493/ZN (MAOI22D1BWP7T40P140)           0.15       1.87 f
+  g_bank_0__u_rfifo/mem_reg_2__23_/D (DFQD2BWP7T40P140)      0.00       1.87 f
+  data arrival time                                                     1.87
+
+  clock clk (rise edge)                                      2.00       2.00
+  clock network delay (ideal)                                0.00       2.00
+  clock uncertainty                                         -0.10       1.90
+  g_bank_0__u_rfifo/mem_reg_2__23_/CP (DFQD2BWP7T40P140)     0.00       1.90 r
+  library setup time                                        -0.03       1.87
+  data required time                                                    1.87
+  -----------------------------------------------------------------------------
+  data required time                                                    1.87
+  data arrival time                                                    -1.87
+  -----------------------------------------------------------------------------
+  slack (MET)                                                           0.00
+
+
+  Startpoint: s_wvalid (input port clocked by clk)
+  Endpoint: g_bank_0__u_rfifo/mem_reg_2__24_
+            (rising edge-triggered flip-flop clocked by clk)
+  Path Group: clk
+  Path Type: max
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  llc_top            ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_axi_slave_0    ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_cross_split_0  ZeroWireload          tcbn28hpcplusbwp7t40p140tt0p9v25c
+  llc_fifo_DW372_DEPTH4_0 ZeroWireload     tcbn28hpcplusbwp7t40p140tt0p9v25c
+
+  Point                                                      Incr       Path
+  -----------------------------------------------------------------------------
+  clock clk (rise edge)                                      0.00       0.00
+  clock network delay (ideal)                                0.00       0.00
+  input external delay                                       0.60       0.60 f
+  s_wvalid (in)                                              0.00       0.60 f
+  u_slv/s_wvalid (llc_axi_slave_0)                           0.00       0.60 f
+  u_slv/U12/ZN (INVD1BWP7T40P140)                            0.03       0.63 r
+  u_slv/U171/ZN (AOI211D4BWP7T40P140)                        0.02       0.66 f
+  u_slv/U909/ZN (INVD1BWP7T40P140)                           0.05       0.71 r
+  u_slv/U885/ZN (AOI22D1BWP7T40P140)                         0.03       0.74 f
+  u_slv/req_o[22] (llc_axi_slave_0)                          0.00       0.74 f
+  u_split/in_req[22] (llc_cross_split_0)                     0.00       0.74 f
+  u_split/U173/ZN (INVD1BWP7T40P140)                         0.04       0.78 r
+  u_split/U33/ZN (ND2D1BWP7T40P140)                          0.03       0.81 f
+  u_split/U39/ZN (INVD1BWP7T40P140)                          0.02       0.82 r
+  u_split/U38/ZN (NR2D1BWP7T40P140)                          0.01       0.83 f
+  u_split/U194/ZN (AOI22D1BWP7T40P140)                       0.02       0.85 r
+  u_split/U195/ZN (ND4D1BWP7T40P140)                         0.02       0.87 f
+  u_split/U36/ZN (AOI21D1BWP7T40P140)                        0.03       0.90 r
+  u_split/U20/Z (AO222D1BWP7T40P140)                         0.05       0.95 r
+  u_split/U4/ZN (ND2D2BWP7T40P140)                           0.05       1.00 f
+  u_split/U298/ZN (INVD1BWP7T40P140)                         0.02       1.02 r
+  u_split/U90/Z (AO222D1BWP7T40P140)                         0.04       1.06 r
+  u_split/out_req[320] (llc_cross_split_0)                   0.00       1.06 r
+  U28/ZN (INR3D1BWP7T40P140)                                 0.01       1.07 f
+  g_bank_0__u_rfifo/we (llc_fifo_DW372_DEPTH4_0)             0.00       1.07 f
+  g_bank_0__u_rfifo/U5/ZN (IND2D2BWP7T40P140)                0.01       1.08 r
+  g_bank_0__u_rfifo/U3/ZN (INVD2BWP7T40P140)                 0.01       1.09 f
+  g_bank_0__u_rfifo/U3382/Z (AN4D2BWP7T40P140)               0.62       1.72 f
+  g_bank_0__u_rfifo/U1492/ZN (MAOI22D1BWP7T40P140)           0.15       1.87 f
+  g_bank_0__u_rfifo/mem_reg_2__24_/D (DFQD2BWP7T40P140)      0.00       1.87 f
+  data arrival time                                                     1.87
+
+  clock clk (rise edge)                                      2.00       2.00
+  clock network delay (ideal)                                0.00       2.00
+  clock uncertainty                                         -0.10       1.90
+  g_bank_0__u_rfifo/mem_reg_2__24_/CP (DFQD2BWP7T40P140)     0.00       1.90 r
+  library setup time                                        -0.03       1.87
+  data required time                                                    1.87
+  -----------------------------------------------------------------------------
+  data required time                                                    1.87
+  data arrival time                                                    -1.87
+  -----------------------------------------------------------------------------
+  slack (MET)                                                           0.00
+
+
+1

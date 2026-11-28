@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 300" width="980" height="300" role="img" aria-label="QoS constraint">
+  <rect width="980" height="300" fill="#fffcf6"/>
+  <style>
+    .t { font-family: Segoe UI, PingFang SC, Noto Sans SC, Microsoft YaHei, sans-serif; }
+    .m { font-family: Consolas, Sarasa Mono SC, monospace; }
+  </style>
+
+  <text x="20" y="28" font-size="15" font-weight="700" class="t">Case 10 FATAL：VIP 约束 qos==0 与 sequence qos==8 冲突</text>
+  <rect x="40" y="70" width="280" height="120" rx="10" fill="#f8d8d8" stroke="#b5471a" stroke-width="1.5"/>
+  <text x="180.0" y="126.0" text-anchor="middle" font-size="14" font-weight="700" class="t">VIP 约束</text>
+<text x="180.0" y="146.0" text-anchor="middle" font-size="12" fill="#5c564c" class="t">awqos_enable==0 → qos 必须为 0</text>
+  <rect x="650" y="70" width="280" height="120" rx="10" fill="#f8e6dc" stroke="#b5471a" stroke-width="1.5"/>
+  <text x="790.0" y="126.0" text-anchor="middle" font-size="14" font-weight="700" class="t">llc_seq_lib</text>
+<text x="790.0" y="146.0" text-anchor="middle" font-size="12" fill="#5c564c" class="t">write32/burst_rw 默认 qos=8</text>
+  <text x="490" y="130" text-anchor="middle" font-size="22" font-weight="700" fill="#b5471a" class="t">✗</text>
+  <text x="490" y="160" text-anchor="middle" font-size="13" class="t">randomize() 失败</text>
+  <text x="490" y="230" text-anchor="middle" font-size="13" class="m">Error-[CNST-CIF]  @ 59ns 第一笔写</text>
+  <text x="490" y="270" text-anchor="middle" font-size="13" fill="#1f4d3a" class="t">修复：awqos_enable=1 / arqos_enable=1，保留 DUT demand=8</text>
+
+</svg>

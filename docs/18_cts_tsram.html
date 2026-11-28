@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>18 CTS（SRAM 宏版）· LLC RTL</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">LLC RTL</div>
+    <h1>Last Level Cache</h1>
+    <div class="tag">AXI5 · PIPT · Sectored</div>
+    <nav id="nav"></nav>
+  </aside>
+  <main>
+    <div class="crumb">文档 / 综合 · TSMC SRAM 宏版</div>
+    <h1 class="page">18 CTS（SRAM 宏版）</h1>
+    <p class="lead">在已经摆好的 16 颗宏上长时钟树（只 <code>build_clock</code>，不布时钟金属）。对照黑盒版 <a href="13_cts.html">13</a>。墙钟约 19 分钟（含 place）。</p>
+    <div class="jump">
+      <a href="#dash">看板</a>
+      <a href="#chg">变更</a>
+      <a href="#run">怎么跑</a>
+      <a href="#dbg">问题与 debug</a>
+    </div>
+    <h2 id="dash">本次看板 · 2026-09-21 19:48</h2>
+    <p style="color:var(--muted);font-size:13px;margin:0 0 8px">ICC2 U-2022.12-SP5 · <code>clock_opt -from build_clock -to build_clock</code> · 报告 <code>syn/tsram/icc/reports/</code></p>
+    <div class="verdict" style="background:#fffbeb;border-color:#e0c86a" id="verdict">
+      <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M14 4l12 20H2L14 4z" fill="#6a5200"/><path d="M14 12v6" stroke="#fff4c8" stroke-width="2.2" stroke-linecap="round"/><circle cx="14" cy="21.2" r="1.2" fill="#fff4c8"/></svg>
+      <div>
+        <strong>树长出来了：10 级 · 1053 repeater · clk 组 setup MET</strong>
+        <span>TT global skew <strong>0.21 ns</strong>（脚本目标 50 ps，工具按 ~0.30 ns 收，和黑盒一样）。
+        clk 组 WNS 0.00。default 组 −0.12 / 494 条，终点是宏（unknown），因为没有 Liberty CLK→Q 弧。
+        hold −0.08，比黑盒 CTS 的 −0.14 好一点。还没布时钟线、没收 hold。</span>
+      </div>
+    </div>
+    <div class="kpi-grid" id="kpis">
+      <div class="kpi pass"><div class="kpi-body"><div class="num">10 级 / 1053 buf</div><div class="lab">19 872 sink · 时钟面积 474 µm²</div></div></div>
+      <div class="kpi warn"><div class="kpi-body"><div class="num">skew 0.21 ns</div><div class="lab">TT · max latency 0.37 · FF skew 0.22</div></div></div>
+      <div class="kpi pass"><div class="kpi-body"><div class="num">clk setup 0.00</div><div class="lab">0 条 · 路径 1.80 ns / 44 级</div></div></div>
+      <div class="kpi warn"><div class="kpi-body"><div class="num">hold −0.08</div><div class="lab">FF · 17 738 条 · 捕获沿偏晚</div></div></div>
+    </div>
+    <table>
+      <thead><tr><th></th><th>黑盒 CTS（13）</th><th>本版</th></tr></thead>
+      <tbody>
+        <tr><td>级数 / repeater</td><td>9 / 1071</td><td>10 / 1053</td></tr>
+        <tr><td>sinks</td><td>19 872</td><td>19 872（报告里仍是 FF；宏 CLK 没算 sequential sink）</td></tr>
+        <tr><td>TT global skew</td><td>0.26 ns</td><td>0.21 ns</td></tr>
+        <tr><td>clk setup WNS</td><td>−0.01 / 3 条</td><td>0.00 / 0</td></tr>
+        <tr><td>default setup</td><td>（并进 clk）</td><td>−0.12 / 494 · 宏脚 unknown</td></tr>
+        <tr><td>hold WNS / 条数</td><td>−0.14 / 17 301</td><td>−0.08 / 17 738</td></tr>
+        <tr><td>面积</td><td>76 036（假 SRAM 4 234）</td><td>118 032（真宏 43 480）</td></tr>
+        <tr><td>叶 / FF / 宏</td><td>88 154 / 19 872 / 2</td><td>90 244 / 19 872 / 16</td></tr>
+      </tbody>
+    </table>
+    <h2 id="chg">变更</h2>
+    <p>CTS 命令仍是 <code>clock_opt -from build_clock -to build_clock</code>。宏 <code>set_fixed_objects</code>，树不能把宏挪走。工具实际 target skew 0.30 ns（log：<code>Setting target skew … 0.300000</code>）。</p>
+    <h2 id="run">怎么跑</h2>
+    <pre><code>bash syn/scripts/run_tsram_cts.sh</code></pre>
+    <h2 id="dbg">问题与 debug</h2>
+    <table>
+      <thead><tr><th>现象</th><th>原因</th><th>处理 / 含义</th></tr></thead>
+      <tbody>
+        <tr><td>sinks 仍是 19 872</td><td>没有 Liberty <code>clock : true</code>，宏 CLK 不算 sequential sink</td><td>clk 网还连着 16 个 CLK 脚，route_clock 会布到针脚；skew 报告不含宏</td></tr>
+        <tr><td>CCD-002 16 objects skipped</td><td>宏 CLK 不在 balance portion</td><td>和上一条同一件事</td></tr>
+        <tr><td>default −0.12 终点 <code>u_m (unknown)</code></td><td>ALU/wdata → 宏 D/A，没有 setup 弧</td><td>手册 tas/tds 用 max_delay 兜底；不是 ALU→cmd_reg 那条 −0.11</td></tr>
+        <tr><td>hold −0.08</td><td>捕获沿 0.24、发射 0.17 + uncertainty 0.10</td><td>等 <a href="19_route_tsram.html">19</a> 的 final_opto 插 delay</td></tr>
+      </tbody>
+    </table>
+    <p>CTS 会话结束时 <code>llc_lib</code> 仍在，GUI 那份黑盒库没被删。</p>
+    <div class="pager" id="pager"></div>
+  </main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

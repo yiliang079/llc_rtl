@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>05 协议与原子 · LLC RTL</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">LLC RTL</div>
+    <h1>Last Level Cache</h1>
+    <div class="tag">AXI5 · PIPT · Sectored</div>
+    <nav id="nav"></nav>
+  </aside>
+  <main>
+    <div class="crumb">文档 / 设计</div>
+    <h1 class="page">05 协议与原子操作</h1>
+    <p class="lead">AXI5 突发拆 beat、同 ID 保序、整数 ATOP 与 FP32 扩展原子。</p>
+
+    <h2>1. AXI 突发与 beat</h2>
+    <p>Slave 将每个 AXI beat 变成一条 <code>llc_req_t</code>：</p>
+    <ul>
+      <li>INCR：<code>addr += 1&lt;&lt;size</code></li>
+      <li>WRAP：按 AXI wrap 边界回绕</li>
+      <li>FIXED：地址不变（仍按次访问 cache）</li>
+    </ul>
+    <p>写通道遵守 AXI4/5：<strong>无 W 交织</strong>，W 顺序与 AW 顺序一致。AW 可先于 W 入队。</p>
+
+    <h2>2. 同 ID Ordering</h2>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 980 140" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="同 ID 保序">
+        <rect width="980" height="140" fill="#fffcf6"/>
+        <rect x="20" y="28" width="200" height="64" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="120" y="66" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">beat + seq</text>
+        <rect x="280" y="28" width="220" height="64" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="390" y="66" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">多 bank 可乱序完成</text>
+        <rect x="560" y="28" width="200" height="64" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="660" y="66" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">reorder 按 seq 弹</text>
+        <rect x="820" y="28" width="140" height="64" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="890" y="66" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">R / B</text>
+        <text x="20" y="120" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">AXI 要求同一 AxID 响应不重排。不同 ID 之间允许乱序，用来提高吞吐。</text>
+      </svg>
+    </div>
+
+    <h2>3. AXI5 AWATOP</h2>
+    <p>编码遵循 ARM IHI0022：</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 980 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="AWATOP 6-bit 编码">
+        <rect width="980" height="200" fill="#fffcf6"/>
+        <rect x="20" y="28" width="280" height="80" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="160" y="58" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">[5:4] 类型</text>
+        <text x="160" y="82" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Consolas, monospace">00 none  01 Store</text>
+        <text x="160" y="98" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Consolas, monospace">10 Load   11 Swap/Cmp</text>
+        <rect x="320" y="28" width="200" height="80" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="420" y="62" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">[3] 端序</text>
+        <text x="420" y="86" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">本 IP 按小端</text>
+        <rect x="540" y="28" width="420" height="80" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="750" y="58" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">[2:0] 操作</text>
+        <text x="750" y="82" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Consolas, monospace">ADD CLR EOR SET SMAX SMIN UMAX UMIN</text>
+        <text x="20" y="140" font-size="13" fill="#5c564c" font-family="Consolas, monospace">6'b110000 AtomicSwap · 6'b110001 AtomicCompare</text>
+        <text x="20" y="166" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">Load / Swap / Compare 在 R 通道回旧值；Store 仅 B。</text>
+      </svg>
+    </div>
+    <h3>操作数位置</h3>
+    <p>在 256b beat 内，按 <code>addr[4:2]</code> 选取 32b 通道，按 <code>addr[4:3]</code> 选取 64b 通道。<code>AxSIZE&lt;=2</code> 走 32b ALU，否则 64b。</p>
+    <p>AtomicCompare（32b）：该 64b 槽位 <code>{swap[63:32], cmp[31:0]}</code>。匹配则写入 swap。64b CAS 需双 beat，本版本以 32b CAS 为正式支持路径。</p>
+    <h3>原子缺失</h3>
+    <p>与普通 store 相同：先 128B fill，再在 fill 缓冲区上做 ALU，写回 SRAM，置 dirty。全程在 <a href="02_microarchitecture.html#mshr">MSHR</a> 占用该行，其它访问该行被阻塞，保证 RMW 原子。</p>
+    <h3 id="no-cross">为什么原子不能跨 sector / line</h3>
+    <p>普通未对齐访问可以跨 128B/256B：<code>llc_cross_split</code> 拆成两次 cache op，读再拼回一拍。原子不行，跨界直接 <code>SLVERR</code>，不进 bank。例：8B Load-Add @<code>0x7C</code> 或 <code>0x107C</code>（验证 case 18）。</p>
+    <p>原子是<strong>一笔 RMW</strong>：读出整个操作数、ALU 改完、写回，中间别人不能插进来。跨界会破坏这一点：</p>
+    <ul>
+      <li><strong>操作数被撕开。</strong> 64b 落在 <code>0x7C</code> 时，低 4B 在 sector 0、高 4B 在 sector 1。ALU 只在一个 256b beat 的一条 32/64b lane 上算。拆成两次就变成两次独立加减，不是「对这 8 字节加一次」。</li>
+      <li><strong>锁只锁一行。</strong> MSHR 按 <code>{tag,index}</code> 锁一条 256B line。跨 sector 还在同一行，锁够用，但 ALU/fill 仍按一个 sector、一拍做。跨 <strong>line</strong> 是下一 256B，可能换 bank；没有双行锁，两半之间另一主机可以改后一行。</li>
+      <li><strong>两次 fill 不是一次事务。</strong> 两扇可能一个 hit、一个 miss。先填一半、再填一半，中间状态对原子没有定义。</li>
+    </ul>
+    <p>32B 对齐的 256b beat 本身不会跨 128B。会跨界的是窄访问贴在扇区/行末尾。软件把原子对齐到 4/8B，且不要贴着 <code>0x7C</code>/<code>0xFC</code> 放 8B。AXI5 也要求原子 naturally aligned；本 IP 再收紧到不跨 128B。</p>
+
+    <h2>4. FP32 扩展</h2>
+    <p>非标准 AXI，用 <code>AWUSER</code>：</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 720 120" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="AWUSER FP32 编码">
+        <rect width="720" height="120" fill="#fffcf6"/>
+        <rect x="20" y="24" width="160" height="64" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="100" y="50" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">[3] FP 使能</text>
+        <text x="100" y="70" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">1 = FP32 原子</text>
+        <rect x="200" y="24" width="280" height="64" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="340" y="50" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">[2:1] 操作</text>
+        <text x="340" y="70" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">00 FADD · 01 FMIN · 10 FMAX</text>
+        <rect x="500" y="24" width="200" height="64" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="600" y="50" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">[0] lightest</text>
+        <text x="600" y="70" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">与整数共用</text>
+      </svg>
+    </div>
+    <p><code>AWATOP[5:4]</code> 仍表示 Store（不返回旧值）或 Load（返回旧值）。</p>
+    <p><code>llc_fp32_alu</code>：IEEE-754 单精度，FADD 就近偶数舍入；FMIN/FMAX 为 minNum/maxNum（NaN 传播另一操作数，两个 NaN 则 canonical qNaN <code>0x7FC00000</code>）。</p>
+    <p>典型 AI 用法：多核对同一 FP32 accumulator 做 atomic add，无需锁。</p>
+    <p>ALU 模块框图、整数/FP 电路和 DC 76 级（约 79 个路径点）关键路径拆解见 <a href="05b_alu.html">05b ALU 电路与关键路径</a>。</p>
+
+    <h2 id="lightest">5. Lightest Linefill</h2>
+    <p><strong>Lightest</strong> 不是另一种 fill 算法，是给「不急」的 128B 填充打的优先级：功能上仍是 miss → 向 DDR 拉一个 sector，但在 <code>llc_mem_arb</code> 里排在最后。写回和 CPU/GPU 真正在等的 demand fill 先走，后台预取让路。</p>
+    <p>谁算 lightest（在 <code>llc_axi_slave</code> 解码，之后只看 <code>llc_req_t.lightest</code>）：</p>
+    <ul>
+      <li><code>ARUSER[0]</code> / <code>AWUSER[0]</code> = 1，或</li>
+      <li>CSR <code>LIGHTEST_QOS0</code> 打开且 <code>AxQOS==0</code></li>
+    </ul>
+    <p>两条或在一起。主机把预取、下一扇区、扫描式后台填标成这样即可。普通 miss 不要打这比特，否则关键缺失会被自己的预取挤到后面——本机制只降优先级，不取消请求。</p>
+    <p><strong>Demand fill</strong> 是主机正在等的那次填充：load/store/原子 miss 了，必须把 128B 拉回来才能回 B/R。没有标 <code>USER[0]</code>，也不是 QoS0 旁路。仲裁里它高于 lightest、低于写回。本模块里 <code>dem_req</code> 还包含 bypass / WT 单拍（不是 128B fill，但也是主机在等的 DDR 命令）。</p>
+    <p><code>llc_mem_arb</code> 三级：<strong>writeback &gt; demand（fill / bypass / WT）&gt; lightest fill</strong>。同级内按 bank 轮询。后端 master 一次一笔，所以 lightest 只是「有更急的就不发」；没有独立预取引擎，也不改 hit/miss 判定。</p>
+    <p>出到 DDR 时 <code>llc_axi_master</code> 把 lightest 映成 <code>AxQOS=0</code>，demand 映成 <code>8</code>。若 DRAM 控制器认 QoS，后台填在总线上也更低。功能数据仍正确，验证见 07 case 09。</p>
+    <h3>LLM 里什么可以晚一点</h3>
+    <p>判据只有一条：<strong>这一拍算子是不是堵在等这 128B</strong>。等着就算 demand；算得动、只是提前搬下一块，才标 lightest。</p>
+    <table>
+      <thead><tr><th></th><th>Demand（不能晚）</th><th>Lightest（可以晚）</th></tr></thead>
+      <tbody>
+        <tr><td>Decode 读 KV</td><td>当前 token 做 attention 正在点积的那一段 K/V</td><td>更后面的位置、下一句、下一层还没用到的 KV 页</td></tr>
+        <tr><td>权重</td><td>本 tile / 本 expert 正在乘的那一行（当前 sector）</td><td>同一行的下一 128B、下一 tile、下一层、未选中的 expert</td></tr>
+        <tr><td>激活 / 写回</td><td>本步立刻要读的 residual、立刻要提交的新 K/V</td><td>预热下一层激活、可异步的 cache 预填</td></tr>
+        <tr><td>Prefill</td><td>本块 QK/PV 正在用的窗口</td><td>下一块 token 窗口、下一条序列</td></tr>
+      </tbody>
+    </table>
+    <p>Decode 本来就被 KV 和权重绑住。把当前这段 KV 标成 lightest，token 延迟会更差。典型用法：软件/互连在用 sector 0 时，对 <code>addr+128</code> 再发一笔 <code>USER[0]=1</code> 的 AR，把同行后半或下一 256B 提前填进 LLC；有 demand 时它让路，空闲时它自己走。</p>
+
+    <h2>6. 错误响应</h2>
+    <table>
+      <thead><tr><th>情况</th><th>RESP</th></tr></thead>
+      <tbody>
+        <tr><td>正常</td><td>OKAY</td></tr>
+        <tr><td>原子跨 sector/line</td><td>SLVERR</td></tr>
+        <tr><td>DDR 返回非 OKAY</td><td>向上传递</td></tr>
+      </tbody>
+    </table>
+    <p>本版本不实现 Exclusive（<code>AxLOCK</code>）/ EXOKAY。</p>
+    <div class="pager" id="pager"></div>
+  </main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

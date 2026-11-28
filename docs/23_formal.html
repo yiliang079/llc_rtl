@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>23 Formal / JasperGold · LLC RTL</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">LLC RTL</div>
+    <h1>Last Level Cache</h1>
+    <div class="tag">AXI5 · PIPT · Sectored</div>
+    <nav id="nav"></nav>
+  </aside>
+  <main>
+    <div class="crumb">文档 / 验证</div>
+    <h1 class="page">23 Formal 验证计划 · JasperGold</h1>
+    <p class="lead">UVM 适合「打一笔事务、比数据」。Formal 适合「所有输入组合下，控制锥不会走出合法集合」。本 IP 里仲裁、FIFO、PLRU、地址切分、整数 ATOP、APB CSR、bank 编码都是有限状态 / 组合函数，适合先证。整 cache 数据通路、同 ID ROB、FP32 舍入留给仿真。</p>
+    <div class="jump">
+      <a href="#why">为什么这些点</a>
+      <a href="#scope">做 / 不做</a>
+      <a href="#plan">验证点表</a>
+      <a href="#ckt">电路与波形</a>
+      <a href="#env">Jasper 环境</a>
+      <a href="#run">怎么跑</a>
+      <a href="#result">本次结果</a>
+      <a href="#tree">目录</a>
+      <a href="#next">下一阶段</a>
+    </div>
+
+    <h2 id="why">为什么要 formal，而不是再加 UVM case</h2>
+    <p>VIP TB（<a href="07_verification.html">07</a>）已经覆盖定向事务和 VP21–24 的仿真 SVA。那些断言只在打到的轨迹上为真。仲裁漏授、FIFO 计数绕回、跨扇区 FSM 走进 default、ATOP 改错相邻 lane，仿真很难穷尽。</p>
+    <p>Formal 把未驱动的输入当成任意 0/1，在复位后的所有可达状态上证 safety。本仓库的默认几何（4 bank × 16 way × 256b）状态空间太大，不能一上来证 <code>llc_top</code>。做法是<strong>先切小模块</strong>，顶层只证复位和编码，SRAM <code>stopat</code>。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 280" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="formal 切分">
+        <rect width="1040" height="280" fill="#fffcf6"/>
+        <defs>
+          <marker id="fm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#1c1915"/></marker>
+        </defs>
+        <rect x="16" y="36" width="200" height="210" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="116" y="64" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">先证（unit）</text>
+        <text x="116" y="96" text-anchor="middle" font-size="12" font-family="Consolas, monospace">rr_arb</text>
+        <text x="116" y="118" text-anchor="middle" font-size="12" font-family="Consolas, monospace">fifo</text>
+        <text x="116" y="140" text-anchor="middle" font-size="12" font-family="Consolas, monospace">plru 2-way</text>
+        <text x="116" y="162" text-anchor="middle" font-size="12" font-family="Consolas, monospace">atomic_alu</text>
+        <text x="116" y="184" text-anchor="middle" font-size="12" font-family="Consolas, monospace">csr / addr</text>
+        <text x="116" y="206" text-anchor="middle" font-size="12" font-family="Consolas, monospace">cross_split</text>
+        <text x="116" y="232" text-anchor="middle" font-size="11" fill="#1f4d3a" font-family="Segoe UI, sans-serif">make prove</text>
+        <rect x="280" y="36" width="240" height="210" rx="8" fill="#fff6e8" stroke="#8a6a3a"/>
+        <text x="400" y="64" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">冒烟（top）</text>
+        <text x="400" y="108" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">llc_top · SMOKE</text>
+        <text x="400" y="132" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">SRAM stopat</text>
+        <text x="400" y="156" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">复位 valid=0</text>
+        <text x="400" y="180" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">m_arlen ∈ {0,3}</text>
+        <text x="400" y="204" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">bank state ≤ 14</text>
+        <text x="400" y="232" text-anchor="middle" font-size="11" fill="#8a6a3a" font-family="Segoe UI, sans-serif">make prove-top</text>
+        <rect x="584" y="36" width="440" height="210" rx="8" fill="#f3eee4" stroke="#ddd4c4"/>
+        <text x="804" y="64" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">仍走 UVM</text>
+        <text x="804" y="108" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">sector fill / WB / WT / IMM</text>
+        <text x="804" y="132" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">同 ID ROB 数据序</text>
+        <text x="804" y="156" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">FP32 FADD 舍入</text>
+        <text x="804" y="180" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">AXI VIP 协议监视</text>
+        <text x="804" y="204" text-anchor="middle" font-size="12" font-family="Segoe UI, sans-serif">后仿 SDF / delay cell</text>
+        <path d="M216 140 H280" fill="none" stroke="#1c1915" stroke-width="1.5" marker-end="url(#fm)"/>
+        <path d="M520 140 H584" fill="none" stroke="#8a8173" stroke-width="1.4" marker-end="url(#fm)"/>
+      </svg>
+      <p class="cap">绿框必须在本机 <code>jg -fpv -batch</code> 证完。黄框只绑几条编码/复位。灰框不进 Jasper 默认套件。</p>
+    </div>
+
+    <h2 id="scope">适合 formal 的点、刻意不做的点</h2>
+    <table>
+      <thead><tr><th>模块</th><th>为什么适合</th><th>怎么缩小</th><th>默认套件</th></tr></thead>
+      <tbody>
+        <tr><td><code>llc_rr_arb</code></td><td>纯组合授出 + 1 个 ptr。漏授、双授一眼能看穿。</td><td>N=4</td><td>是</td></tr>
+        <tr><td><code>llc_fifo</code></td><td>count / 空满互斥是归纳不变量。</td><td>DW=8 DEPTH=4</td><td>是</td></tr>
+        <tr><td><code>llc_plru</code></td><td>2-way：!vic_v 时 vic_way=0；复位 tree=0；way 编码 1 bit。</td><td>2 way / 4 set</td><td>是</td></tr>
+        <tr><td><code>llc_atomic_alu</code></td><td>整数 ATOP 是组合函数。改错相邻 32b lane 是典型 formal 漏洞。</td><td>size=2、fp_en=0、FP ALU stopat</td><td>是</td></tr>
+        <tr><td><code>llc_csr</code></td><td>APB 两拍、CTRL 回读、INFO 只读。</td><td>assume ENABLE→PSEL</td><td>是</td></tr>
+        <tr><td>地址辅助函数</td><td><code>sector_align</code> / <code>crosses_*</code> 是纯组合，和 <a href="04_address_mapping.html">04</a> 对照。</td><td>size≤5</td><td>是</td></tr>
+        <tr><td><code>llc_cross_split</code></td><td>6 态 FSM。跨扇区原子必须 SLVERR。</td><td>只证编码和 SLVERR，不证 256b merge 逐字节</td><td>是</td></tr>
+        <tr><td><code>llc_top</code> / <code>llc_bank</code></td><td>复位 valid、后端 ARLEN、state≤14。和仿真 VP22/VP24 同一句话。</td><td><code>LLC_SYN_SMOKE</code> + SRAM stopat</td><td><code>prove-top</code></td></tr>
+        <tr><td><code>llc_id_reorder</code></td><td>256 个 expect_seq，状态爆炸。</td><td>—</td><td>否，UVM 21</td></tr>
+        <tr><td><code>llc_fp32_alu</code></td><td>舍入/NaN 路径深，仿真已有定向。</td><td>—</td><td>否</td></tr>
+        <tr><td>整 line 数据一致性</td><td>SRAM × 256b × 多 beat，formal 要 abstraction 才划算。</td><td>—</td><td>否，scoreboard</td></tr>
+      </tbody>
+    </table>
+    <p>仿真里的 VP21（256 深 <code>inflight[]</code>）<strong>不要</strong>丢进 Jasper：它是监视器，不是有限不变量。顶层 filelist 不编 <code>llc_sva.sv</code>。</p>
+
+    <h2 id="plan">验证点（FPV01–FPV08）</h2>
+    <table>
+      <thead><tr><th>ID</th><th>模块</th><th>断言（safety）</th><th>assume / stopat</th><th>对应仿真</th></tr></thead>
+      <tbody>
+        <tr><td>FPV01</td><td>arb</td><td>gnt one-hot0；gnt→req；gnt_v==|req；gnt[gnt_id]；复位 ptr=0</td><td>—</td><td>无单独 case</td></tr>
+        <tr><td>FPV02</td><td>fifo</td><td>空满互斥；empty/full/almost_full 跟 count；复位 count=wptr=rptr=0</td><td>DEPTH=4</td><td>slave AW/AR FIFO</td></tr>
+        <tr><td>FPV03</td><td>plru</td><td>!vic_v → vic_way=0；vic_way∈{0,1}；复位 tree[0]=0</td><td>2-way / 4-set</td><td>替换路径</td></tr>
+        <tr><td>FPV04</td><td>alu</td><td>old=mem；ATOP=0 不改；ADD/CLR/EOR/SET/SWAP 的本 lane；邻 lane 不变</td><td>fp_en=0 size=2；stopat fp32</td><td>test 05/12</td></tr>
+        <tr><td>FPV05</td><td>csr</td><td>复位 ENABLE=1；pready=1 pslverr=0；写 CTRL |=> ctrl==pwdata；读 INFO |=> 几何常数</td><td>penable→psel</td><td>test 01</td></tr>
+        <tr><td>FPV06</td><td>addr</td><td>sector/line 对齐清低位；0x7F+size≥1 必跨扇区</td><td>size≤5</td><td>04 文档</td></tr>
+        <tr><td>FPV07</td><td>split</td><td>st≤5；原子跨线 |=> MERGE+SLVERR；非跨线透传 id/addr</td><td>size≤5</td><td>test 09</td></tr>
+        <tr><td>FPV08</td><td>top</td><td>复位 s_b/rvalid=0、m_*valid=0；m_arlen∈{0,3}；bank state≤14</td><td>SMOKE；stopat sram</td><td>VP22 / VP24</td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="ckt">电路与波形（为什么这些断言够）</h2>
+
+    <h3>仲裁：同一拍只能有一根 gnt</h3>
+    <p>请求先相对 <code>ptr</code> 旋转，取最低置位，再旋回去。漏掉「gnt→req」会在 ptr 绕回时把空槽授出去。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 220" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="仲裁电路">
+        <rect width="1040" height="220" fill="#fffcf6"/>
+        <rect x="16" y="40" width="140" height="140" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="86" y="90" text-anchor="middle" font-size="13" font-family="Consolas, monospace">req[3:0]</text>
+        <text x="86" y="114" text-anchor="middle" font-size="12" fill="#5c564c">自由输入</text>
+        <rect x="200" y="40" width="280" height="140" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="340" y="78" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">旋转 + 找最低 1</text>
+        <text x="340" y="104" text-anchor="middle" font-size="12" font-family="Consolas, monospace">req_rot = ror(req, ptr)</text>
+        <text x="340" y="128" text-anchor="middle" font-size="12" font-family="Consolas, monospace">gnt = rol(onehot, ptr)</text>
+        <text x="340" y="160" text-anchor="middle" font-size="11" fill="#1f4d3a">ptr 只在 gnt_v 时 +1</text>
+        <rect x="520" y="40" width="200" height="140" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="620" y="90" text-anchor="middle" font-size="13" font-family="Consolas, monospace">gnt / gnt_id</text>
+        <text x="620" y="114" text-anchor="middle" font-size="12" fill="#5c564c">$onehot0</text>
+        <rect x="760" y="40" width="260" height="140" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="890" y="90" text-anchor="middle" font-size="13" font-weight="700">断言</text>
+        <text x="890" y="120" text-anchor="middle" font-size="12" font-family="Consolas, monospace">gnt &amp; ~req == 0</text>
+        <text x="890" y="144" text-anchor="middle" font-size="12" font-family="Consolas, monospace">gnt_v |-&gt; gnt[gnt_id]</text>
+        <path d="M156 110 H200" fill="none" stroke="#1c1915" stroke-width="1.5"/>
+        <path d="M480 110 H520" fill="none" stroke="#1c1915" stroke-width="1.5"/>
+        <path d="M720 110 H760" fill="none" stroke="#1c1915" stroke-width="1.5"/>
+      </svg>
+      <p class="cap">ptr 是唯一时序态。复位必须为 0，否则第一拍旋转起点不确定。</p>
+    </div>
+
+    <h3>FIFO：空满互斥，count 是唯一计数器</h3>
+    <p>默认套件证 <code>!(empty&amp;&amp;full)</code>、<code>empty==(count==0)</code>、<code>full==(count==DEPTH)</code>、<code>almost_full==(count≥DEPTH-1)</code>、复位指针为 0。FWFT「空时写入 |=> dout==din」依赖未初始化 mem + 指针回绕，BMC 在 bound 32 证不完，不放进默认门闩。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="FIFO FWFT 波形">
+        <rect width="1040" height="300" fill="#fffcf6"/>
+        <text x="16" y="22" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">空 FIFO 写入 A · 横轴时钟</text>
+        <g stroke="#efe8d8" fill="none">
+          <line x1="120" y1="36" x2="120" y2="230"/>
+          <line x1="360" y1="36" x2="360" y2="230"/>
+          <line x1="600" y1="36" x2="600" y2="230"/>
+          <line x1="840" y1="36" x2="840" y2="230"/>
+        </g>
+        <text x="16" y="70" font-size="11" fill="#5c564c" font-family="Consolas, monospace">clk</text>
+        <path d="M120 78 V54 H200 V78 H360 V54 H440 V78 H600 V54 H680 V78 H840" fill="none" stroke="#1c1915" stroke-width="1.5"/>
+        <text x="16" y="110" font-size="11" fill="#5c564c" font-family="Consolas, monospace">empty</text>
+        <path d="M120 96 H360 V118 H840" fill="none" stroke="#8a6a3a" stroke-width="2"/>
+        <text x="16" y="150" font-size="11" fill="#5c564c" font-family="Consolas, monospace">we / din</text>
+        <path d="M120 158 H200 V136 H360 V158 H840" fill="none" stroke="#1f4d3a" stroke-width="2"/>
+        <text x="230" y="132" font-size="11" fill="#1f4d3a" font-family="Consolas, monospace">A</text>
+        <text x="16" y="190" font-size="11" fill="#5c564c" font-family="Consolas, monospace">dout</text>
+        <path d="M120 198 H360 V176 H840" fill="none" stroke="#b5471a" stroke-width="2"/>
+        <text x="400" y="172" font-size="11" fill="#b5471a" font-family="Consolas, monospace">A</text>
+        <text x="16" y="250" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">写入后 empty 落下、count 加一。empty&amp;&amp;full 或 count&gt;DEPTH 会在这里被证伪。</text>
+        <text x="120" y="280" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">T</text>
+        <text x="360" y="280" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Consolas, monospace">T+1</text>
+      </svg>
+      <p class="cap">slave 的 AW/AR FIFO 就是这个模块。DEPTH 在 FPV 里缩到 4，不变量与 DEPTH=8 相同。</p>
+    </div>
+
+    <h3>跨扇区原子：组合判定 → 下一拍 MERGE + SLVERR</h3>
+    <p><code>slverr_at = in_v &amp;&amp; cross &amp;&amp; atomic</code>。RTL 在 ST_PASS 收下请求，直接进 ST_MERGE，不发后级。仿真 test 09 只打得到的地址；formal 对任意 <code>addr/size</code>（size≤5）证同一条。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 240" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="cross split 波形">
+        <rect width="1040" height="240" fill="#fffcf6"/>
+        <g stroke="#efe8d8" fill="none">
+          <line x1="160" y1="28" x2="160" y2="180"/>
+          <line x1="480" y1="28" x2="480" y2="180"/>
+          <line x1="800" y1="28" x2="800" y2="180"/>
+        </g>
+        <text x="16" y="56" font-size="11" fill="#5c564c" font-family="Consolas, monospace">st</text>
+        <text x="200" y="56" font-size="12" fill="#5c564c" font-family="Consolas, monospace">PASS=0</text>
+        <text x="520" y="56" font-size="12" fill="#b5471a" font-family="Consolas, monospace">MERGE=5</text>
+        <text x="16" y="100" font-size="11" fill="#5c564c" font-family="Consolas, monospace">in_v·atomic·cross</text>
+        <path d="M160 108 H320 V86 H480 V108 H800" fill="none" stroke="#1f4d3a" stroke-width="2"/>
+        <text x="16" y="144" font-size="11" fill="#5c564c" font-family="Consolas, monospace">merged.resp</text>
+        <path d="M160 152 H480 V130 H800" fill="none" stroke="#b5471a" stroke-width="2"/>
+        <text x="520" y="126" font-size="11" fill="#b5471a" font-family="Consolas, monospace">SLVERR 2'b10</text>
+        <text x="16" y="200" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">|=> 后 id 必须等于上一拍 in_req.id，否则后级 ROB 会对错事务。</text>
+      </svg>
+      <p class="cap">非原子跨线走 ISSUE0/WAIT0/ISSUE1/WAIT1，只证 st 编码合法，不在默认套件里证 merge 数据。</p>
+    </div>
+
+    <h3>CSR：写 CTRL，隔一拍读，prdata 是寄存器值</h3>
+    <p>APB：SETUP（psel &amp;&amp; !penable）→ ENABLE（两者都 1）。<code>prdata</code> 在 ENABLE 的读拍打拍，所以 property 是 <code>write ##1 read |=> prdata==w</code>，多等一拍。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 260" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="CSR 回读波形">
+        <rect width="1040" height="260" fill="#fffcf6"/>
+        <g stroke="#efe8d8" fill="none">
+          <line x1="140" y1="28" x2="140" y2="200"/>
+          <line x1="360" y1="28" x2="360" y2="200"/>
+          <line x1="580" y1="28" x2="580" y2="200"/>
+          <line x1="800" y1="28" x2="800" y2="200"/>
+        </g>
+        <text x="16" y="56" font-size="11" font-family="Consolas, monospace">pwrite</text>
+        <path d="M140 64 V42 H360 V64 H800" fill="none" stroke="#1f4d3a" stroke-width="2"/>
+        <text x="16" y="96" font-size="11" font-family="Consolas, monospace">penable</text>
+        <path d="M140 104 V82 H360 V104 H580 V82 H800" fill="none" stroke="#4a5a8a" stroke-width="2"/>
+        <text x="16" y="136" font-size="11" font-family="Consolas, monospace">ctrl</text>
+        <path d="M140 144 H360 V122 H800" fill="none" stroke="#8a6a3a" stroke-width="2"/>
+        <text x="400" y="118" font-size="11" fill="#8a6a3a" font-family="Consolas, monospace">W</text>
+        <text x="16" y="176" font-size="11" font-family="Consolas, monospace">prdata</text>
+        <path d="M140 184 H580 V162 H800" fill="none" stroke="#b5471a" stroke-width="2"/>
+        <text x="620" y="158" font-size="11" fill="#b5471a" font-family="Consolas, monospace">W</text>
+        <text x="140" y="228" text-anchor="middle" font-size="11" fill="#8a8173">写 ENABLE</text>
+        <text x="360" y="228" text-anchor="middle" font-size="11" fill="#8a8173">读 ENABLE</text>
+        <text x="580" y="228" text-anchor="middle" font-size="11" fill="#8a8173">|=> 采样</text>
+      </svg>
+      <p class="cap">assume：<code>penable |-> psel</code>，禁止非法 APB。INFO（paddr[11:2]==0x002）的期望值来自 <code>llc_pkg</code> 几何，不是 flop。</p>
+    </div>
+
+    <h2 id="env">Jasper 环境怎么接 RTL</h2>
+    <p>每个 unit 是一个 <code>*_fpv</code> 顶层：例化 DUT，写 assert/assume/cover。Jasper 把没接的输入当成任意激励。时钟复位在 TCL 里声明，不在 RTL 里再做一个 TB。</p>
+    <pre><code>jg -fpv -batch -proj formal/work/arb/jgproject \
+   -tcl formal/tcl/run_one.tcl \
+   -define TOP llc_rr_arb_fpv -define TAG arb</code></pre>
+    <table>
+      <thead><tr><th>步骤</th><th>命令</th><th>本仓库对应</th></tr></thead>
+      <tbody>
+        <tr><td>分析</td><td><code>analyze -sv12 -f filelist_unit.f</code></td><td>pkg + 被测 RTL + <code>formal/fpv/*.sv</code></td></tr>
+        <tr><td>展开</td><td><code>elaborate -top &lt;wrapper&gt; -non_constant_loop_limit 512</code></td><td>split 的 <code>1&lt;&lt;size</code> 字节环（span 9 bit）</td></tr>
+        <tr><td>时钟复位</td><td><code>clock clk</code> / <code>reset ~rst_n</code></td><td>CSR 的 pclk 在 wrapper 里接到 clk</td></tr>
+        <tr><td>黑盒</td><td><code>stopat -module …</code></td><td>ALU 停 FP32；top 停 SRAM</td></tr>
+        <tr><td>证明</td><td><code>prove -all</code> 先 B 再 I</td><td>BMC 32；剩下的 |=> 用 induction。WSL 关 ProofGrid bridge</td></tr>
+        <tr><td>报告</td><td><code>report</code> → <code>work/&lt;tag&gt;/prove.rpt</code></td><td>cex / undetermined / unprocessed 则 TCL <code>exit 1</code></td></tr>
+      </tbody>
+    </table>
+    <p>顶层用 <code>+define+LLC_SYN_SMOKE</code>（1 bank / 2 way / 8KB），和 DC 冒烟同一套几何。SRAM 输出被 stopat 之后是自由符号，所以<strong>不证 hit/数据</strong>，只证复位和编码。</p>
+
+    <h2 id="run">怎么跑</h2>
+    <pre><code>source ~/.bashrc
+source /home/ray/ic/setup_jasper.sh   # CDS_LIC_FILE=5280@127.0.0.1
+# 或：source setup.sh（会再 source 上面的 setup_jasper.sh）
+cd formal
+make prove               # FPV01–07，必须全 proven
+make prove-top           # FPV08
+make prove-all           # 先 unit 再 top
+make gui UNIT=arb        # 交互看波形
+make summary             # 汇总 work/*/prove.rpt</code></pre>
+    <p>许可走本机 Cadence（<code>CDS_LIC_FILE=5280@127.0.0.1</code>、<code>CDS_LIC_ONLY=1</code>），和 Synopsys 的 27000 分开。<code>~/.bashrc</code> 会按需拉 <code>lmgrd</code>；非交互 shell 里 bashrc 提前 return，所以 Makefile 自己 <code>source /home/ray/ic/setup_jasper.sh</code>。WSL 上 <code>jg_bridge</code> websocket 会失败，TCL 里必须 <code>set_proofgrid_bridge off</code>。加了 <code>-no_wait</code>：daemon 没起来立刻失败（FLEXnet -97）。</p>
+    <p>根目录 <code>make formal</code> 等于 <code>make -C formal prove</code>。</p>
+    <div class="ok">默认套件设计成「小、能证完」。哪一条 cex，先看 <code>work/&lt;unit&gt;/prove.rpt</code>，再用 <code>make gui UNIT=…</code> 把反例波形对到上面的图。</div>
+
+    <h2 id="result">本次结果（JasperGold 2025.09 FCS）</h2>
+    <p><code>jasper_fpv</code> 从 <code>5280@127.0.0.1</code> 签出。七个 unit + top 断言全部 <strong>proven</strong>，无 cex。</p>
+    <table>
+      <thead><tr><th>套件</th><th>断言</th><th>引擎</th><th>报告</th></tr></thead>
+      <tbody>
+        <tr><td>arb</td><td>6</td><td>PRE / B</td><td><code>formal/work/arb/prove.rpt</code></td></tr>
+        <tr><td>fifo</td><td>6</td><td>PRE / B</td><td><code>formal/work/fifo/prove.rpt</code></td></tr>
+        <tr><td>plru</td><td>3</td><td>PRE</td><td><code>formal/work/plru/prove.rpt</code></td></tr>
+        <tr><td>alu</td><td>8</td><td>PRE / B</td><td><code>formal/work/alu/prove.rpt</code></td></tr>
+        <tr><td>csr</td><td>6</td><td>PRE / I</td><td><code>formal/work/csr/prove.rpt</code></td></tr>
+        <tr><td>split</td><td>5</td><td>PRE / I</td><td><code>formal/work/split/prove.rpt</code></td></tr>
+        <tr><td>addr</td><td>7</td><td>PRE / B</td><td><code>formal/work/addr/prove.rpt</code></td></tr>
+        <tr><td>top</td><td>6</td><td>PRE / I</td><td><code>formal/work/top/prove.rpt</code></td></tr>
+      </tbody>
+    </table>
+    <p>未放进默认门闩：FIFO FWFT <code>dout</code>（未初始化 mem + 指针回绕，BMC 32 证不完）；PLRU「更新后 victim 翻面」（<code>$past</code> 下标 tree 数组同样证不完）。</p>
+
+    <h2 id="tree">目录</h2>
+    <pre><code>formal/
+  Makefile
+  filelist_unit.f          # 小模块
+  filelist_top.f           # llc_top + SMOKE
+  fpv/llc_*_fpv.sv         # wrapper / bind
+  tcl/common.tcl
+  tcl/run_one.tcl
+  tcl/run_top.tcl
+  work/&lt;unit&gt;/prove.rpt    # 跑完才有</code></pre>
+
+    <h2 id="next">下一阶段（先不要做）</h2>
+    <ul>
+      <li>把 <code>llc_id_reorder</code> 的 ID 域 assume 成 2 bit，再证同 ID seq 单调。</li>
+      <li>bank FSM 合法转移（不只是编码 ≤14），需要把 tag 读抽象成符号 valid/dirty。</li>
+      <li>AXI slave 输出稳定：<code>valid &amp;&amp; !ready |=> $stable({valid,payload})</code>，要先 assume 主设备握手。</li>
+      <li>整数 ATOP 64b lane、CMP 的 cmp/swap 打包。</li>
+    </ul>
+    <p>那些做完再扩 <code>UNITS</code>。现在的门闩是 <code>make prove</code> 七个 unit 全绿，<code>make prove-top</code> 可选加一层复位 / ARLEN / bank 编码。</p>
+
+    <div class="pager" id="pager"></div>
+  </main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

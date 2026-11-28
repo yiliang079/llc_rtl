@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 300" width="980" height="300" role="img" aria-label="FP32 mantissa">
+  <rect width="980" height="300" fill="#fffcf6"/>
+  <style>
+    .t { font-family: Segoe UI, PingFang SC, Noto Sans SC, Microsoft YaHei, sans-serif; }
+    .m { font-family: Consolas, Sarasa Mono SC, monospace; }
+  </style>
+
+  <text x="20" y="28" font-size="15" font-weight="700" class="t">FP32 FADD 1.0+1.0：hidden bit 被算进尾数 → 结果 4.0</text>
+  <rect x="40" y="70" width="900" height="80" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+  <text x="490" y="105" text-anchor="middle" font-size="14" class="m">mant_n[26] = hidden    mant_n[25:3] = 23-bit fraction    [2] G  [1] R  [0] S</text>
+  <text x="490" y="132" text-anchor="middle" font-size="12" fill="#5c564c" class="t">规格化后 hidden 在 bit26</text>
+  <rect x="80" y="180" width="360" height="70" rx="10" fill="#f8d8d8" stroke="#b5471a" stroke-width="1.5"/>
+  <text x="260.0" y="211.0" text-anchor="middle" font-size="14" font-weight="700" class="t">错误提取</text>
+<text x="260.0" y="231.0" text-anchor="middle" font-size="12" fill="#5c564c" class="t">m24 = {1'b0, mant_n[26:2]}  → 指数多偏 1</text>
+  <rect x="540" y="180" width="360" height="70" rx="10" fill="#e7f0ea" stroke="#1f4d3a" stroke-width="1.5"/>
+  <text x="720.0" y="211.0" text-anchor="middle" font-size="14" font-weight="700" class="t">正确提取</text>
+<text x="720.0" y="231.0" text-anchor="middle" font-size="12" fill="#5c564c" class="t">m24 = {1'b0, mant_n[26:3]}  → 1+1=2.0</text>
+
+</svg>

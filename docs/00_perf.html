@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>00b 性能怎么测 · LLC RTL</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">LLC RTL</div>
+    <h1>Last Level Cache</h1>
+    <div class="tag">AXI5 · PIPT · Sectored</div>
+    <nav id="nav"></nav>
+  </aside>
+  <main>
+    <div class="crumb">文档 / 设计</div>
+    <h1 class="page">LLC 性能怎么测</h1>
+    <p class="lead">功能 case 过了只说明「对」。性能要单独量三条：命中率、主机看到的延迟、前后端带宽比。时序 WNS 和 Formal 都不是这条线上的数字。</p>
+    <div class="jump">
+      <a href="#what">量什么</a>
+      <a href="#how">怎么采</a>
+      <a href="#work">用什么激励</a>
+      <a href="#now">本仓库现状</a>
+      <a href="#amat">怎么读数</a>
+      <a href="#vip">VIP 怎么开</a>
+      <a href="#dash">实测看板</a>
+      <a href="#table">完整表</a>
+      <a href="#read">怎么读这版数</a>
+      <a href="#dram">DRAM row-buffer</a>
+    </div>
+
+    <h2 id="what">1. 三条数，不要混</h2>
+    <p>LLC 夹在主机 AXI 和 DDR 控制器之间。快，是因为复印件命中时主机不必等 DRAM；省，是因为 miss 少、fill/WB 少。所以只看「仿真跑了多少拍」没有意义——要看 <strong>同样一串访问</strong> 在 Bypass 和 Normal 下差多少。</p>
+    <table>
+      <thead><tr><th>轴</th><th>定义</th><th>好看起来像</th></tr></thead>
+      <tbody>
+        <tr><td>命中率</td><td>hits / (hits + misses)，按 <strong>内部 cache op</strong>（拆完 beat / 拆完跨扇区之后）计</td><td>复用流接近 1；冷扫接近 0（这是正常的）</td></tr>
+        <tr><td>延迟</td><td>主机一笔事务：AR/AW 握手 → 最后一个 RDATA / BRESP 握手，单位拍或 ns</td><td>命中：几个到十几个 clk；缺失：再加一次 128B fill 的往返</td></tr>
+        <tr><td>带宽 / 效率</td><td>前端搬了多少字节 ÷ 墙钟；后端 DDR 字节 ÷ 前端字节</td><td>交错流接近 4 bank × 32B/clk 的上限；DDR/前端 &lt; 1 说明 cache 在挡流量</td></tr>
+      </tbody>
+    </table>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="在哪采样">
+        <rect width="1040" height="200" fill="#fffcf6"/>
+        <rect x="20" y="40" width="200" height="70" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="120" y="70" text-anchor="middle" font-size="14" font-weight="700">主机 AXI</text>
+        <text x="120" y="92" text-anchor="middle" font-size="11" fill="#5c564c">延迟 · 前端带宽</text>
+        <rect x="280" y="40" width="220" height="70" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="390" y="70" text-anchor="middle" font-size="14" font-weight="700">LLC</text>
+        <text x="390" y="92" text-anchor="middle" font-size="11" fill="#5c564c">hit / miss 脉冲</text>
+        <rect x="560" y="40" width="220" height="70" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="670" y="70" text-anchor="middle" font-size="14" font-weight="700">DDR AXI</text>
+        <text x="670" y="92" text-anchor="middle" font-size="11" fill="#5c564c">fill / WB 字节</text>
+        <rect x="840" y="40" width="180" height="70" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="930" y="70" text-anchor="middle" font-size="14" font-weight="700">颗粒</text>
+        <text x="930" y="92" text-anchor="middle" font-size="11" fill="#5c564c">不在本 IP 里量</text>
+        <text x="20" y="150" font-size="13" fill="#5c564c">延迟和前端带宽看 slave 口。命中率看 bank 判定。DDR 效率看 master 口。row-buffer 命中要 DRAM 模型，VIP 从存储不是真 DRAM。</text>
+      </svg>
+      <p class="cap">同一套激励，三个口各记一份。只记 wall-clock 拍数，看不出是命中慢还是 DDR 慢。</p>
+    </div>
+    <p>常用派生量：</p>
+    <pre><code>hit_rate        = hits / (hits + misses)
+AMAT            = T_hit + (1 - hit_rate) × T_miss     // 平均访存时间
+front_BWps      = (R_bytes + W_bytes) / sim_seconds
+dram_ratio      = ddr_bytes / host_bytes               // &lt;1 表示挡掉了流量
+bank_util[i]    = cycles_bank_i_busy / cycles</code></pre>
+    <p><code>T_hit</code> / <code>T_miss</code> 用直方图，不要只报平均：同 ID 排队、MSHR 满、写回挡路会拉出长尾。</p>
+
+    <h2 id="how">2. 三种采法</h2>
+    <h3>2.1 仿真里掐握手（现在就能做）</h3>
+    <p>VIP Master monitor 上，一笔 AXI 事务从地址握手记 <code>t0</code>，最后一个 R/B 握手记 <code>t1</code>，<code>t1−t0</code> 就是主机延迟。按 hit/miss 分箱：这一笔期间 master 口有没有对应的 4-beat AR fill。Scoreboard 已有 <code>ddr_rd_cnt</code> / <code>ddr_wr_cnt</code>，那是功能探针，加上时间戳就是性能。</p>
+    <ul>
+      <li>前端字节：∑ (beats × 32B)，或按 strobe 计有效字节。</li>
+      <li>后端字节：fill 固定 128B；WB 128B 或 256B。不要用「事务个数」当带宽。</li>
+      <li>墙钟：clk 周期 × 拍数。后仿用 SDF 后的真实沿，RTL 用理想 2 ns。</li>
+    </ul>
+    <h3>2.2 CSR 计数（硅上 / 长仿）</h3>
+    <p><code>llc_csr</code> 已有 HITS / MISSES / STATUS 快照。软件：写 STATUS 清零 → 跑负载 → 再读。这是 SoC 上唯一不靠仿真波形的办法。</p>
+    <div class="note"><code>llc_top</code> 现在把 <code>hit_pulse</code> / <code>miss_pulse</code> 接成常数 0（见 <code>llc_top.sv</code>）。计数器硬件在，脉冲没接，读出来永远是 0。集成时把各 bank 在 S_DECIDE 的单周期 hit/miss 或起来再送 CSR。</div>
+    <h3>2.3 对照实验（没有对照就没有「快了多少」）</h3>
+    <table>
+      <thead><tr><th>旋钮</th><th>怎么拧</th><th>看什么</th></tr></thead>
+      <tbody>
+        <tr><td>Bypass</td><td>CTRL.BUFMODE=01 或 ENABLE=0</td><td>基线：每笔都打 DDR，延迟 ≈ T_ddr</td></tr>
+        <tr><td>Normal WB</td><td>复位默认</td><td>复用流应明显短于 Bypass</td></tr>
+        <tr><td>Write-through</td><td>PERSIST=01</td><td>写带宽变差（多单拍 DDR 写），读命中仍在</td></tr>
+        <tr><td>Write-buffer</td><td>BUFMODE=10</td><td>写 miss 不 fill，写延迟短，读未定义字节</td></tr>
+      </tbody>
+    </table>
+    <p>同一 sequence 跑两遍，只改 CTRL。报告里写「相对 Bypass 的加速比」，不要只写绝对 GB/s——绝对数被 VIP DDR 延迟模型绑架。</p>
+
+    <h2 id="work">3. 激励必须按目的选</h2>
+    <p>现有 VIP 01–24 是功能网，<strong>不是</strong>性能套件。测性能要单独写长流量，否则命中率被「写一次读一次」锁死在 50% 附近，没有信息量。</p>
+    <table>
+      <thead><tr><th>负载</th><th>地址规律</th><th>用来证明</th></tr></thead>
+      <tbody>
+        <tr><td>冷扫描</td><td>连续 256B 步进，不回头</td><td>miss 率 ≈1；fill 都是 4 beat；交错时 4 bank 能并行（bank_util 接近）</td></tr>
+        <tr><td>热复用</td><td>先扫一遍预热，再扫同一窗口</td><td>第二遍 hit_rate → 1，延迟掉到 T_hit，ddr_ratio → 0</td></tr>
+        <tr><td>同 bank 冲突</td><td>地址只差 line 内偏移 / 同一 <code>addr[9:8]</code></td><td>四家店闲三家；延迟接近单 bank</td></tr>
+        <tr><td>跨扇区 / 跨行</td><td>addr[6:0]=0x7F</td><td>拆成两次 op，延迟 ≈ 两倍单次（再加可能的双 fill）</td></tr>
+        <tr><td>原子</td><td>多 ID 打同一 32b</td><td>相对「软件 load+store」少几次 DDR；MSHR 占用时别人排队</td></tr>
+        <tr><td>替换 / WB</td><td>工作集 &gt; 2MB</td><td>ddr_wr 出现 4 或 8 beat；AMAT 被写回拉长</td></tr>
+      </tbody>
+    </table>
+    <div class="ok">交错那条「高带宽」只能用冷扫描 + 四 bank 都亮来证。热复用证的是「少浪费 / 命中」。两套数都要，不能只用一套。</div>
+
+    <h2 id="now">4. 本仓库现在能量什么</h2>
+    <table>
+      <thead><tr><th>来源</th><th>能量</th><th>不能当</th></tr></thead>
+      <tbody>
+        <tr><td>VIP <code>perf_status</code></td><td>主机 / DDR 口 AVG·MIN·MAX 延迟、READ/WRITE 吞吐</td><td>硅上计数；命中率（CSR 脉冲仍未接）</td></tr>
+        <tr><td>VIP + scoreboard</td><td>对错、fill/WB 次数和 beats、<code>dram_ratio</code></td><td>row-buffer 命中</td></tr>
+        <tr><td>CSR HITS/MISSES</td><td>寄存器在</td><td>顶层脉冲未接，读数为 0</td></tr>
+        <tr><td>STA / PT WNS</td><td>2 ns 周期能不能过</td><td>cache 快不快</td></tr>
+        <tr><td>Formal</td><td>控制锥不变量</td><td>性能</td></tr>
+        <tr><td>VIP Slave 存储</td><td>功能 DDR</td><td>row-buffer / tRCD / 带宽上限（要换成有时序的 DRAM 模型）</td></tr>
+      </tbody>
+    </table>
+    <p>第一份表已经用 VIP Performance Analysis 跑完，见 <a href="#dash">§7</a>。还缺的是把 bank 的 <code>hit_pulse</code> / <code>miss_pulse</code> 接到 CSR，以及把工作集放大到溢出 2MB。</p>
+    <p>硅上：接好脉冲后读 CSR；延迟仍要靠 CPU PMU 或总线探针，LLC 自己没有「每笔延迟」寄存器。</p>
+
+    <h2 id="amat">5. 怎么读，避免误判</h2>
+    <ul>
+      <li><strong>冷扫命中率低</strong>不是 bug。LLC 挡不住第一次摸到的地址。</li>
+      <li><strong>Bypass 前端带宽有时更高</strong>：不查 tag、不占 MSHR。比的是复用流和 DDR 字节，不是冷 DMA 的峰值。</li>
+      <li><strong>256b 口 × 1 GHz = 32 GB/s 峰值</strong>只是一根 AXI 的上限。4 bank 并行是内部 SRAM 口，前端仍是一条 AXI 时，主机侧峰值还是 32 GB/s；多主机要在 LLC 前加互连才吃得满 4 bank。</li>
+      <li><strong>后仿延迟</strong>会比 RTL 大多几个 IO delay（见 <a href="22_gate_io_delay.html">22</a>），比较相对值，不要和 RTL 绝对拍数混报。</li>
+      <li>AXI VIP 自带存储器没有 tRCD。本仓用 <code>llc_ddr_timing</code> 在 slave 口上补了 row-buffer，见 <a href="#dram">§10</a>。这不是 JEDEC 颗粒 VIP，ACT/PRE 是算出来的延迟。</li>
+    </ul>
+    <div class="note">功能验证继续用 07 的 24 case。性能另开报表，激励、对照、分箱写清楚。不要在 test 02「写缺失再读命中」上宣布 GB/s。C 业务和 gem5 lab 怎么映射，见 <a href="00_workload.html">00c</a>。</div>
+
+    <h2 id="vip">6. Synopsys AXI VIP Performance Analysis 怎么开</h2>
+    <p>对应 SVT AXI UVM User Guide §4.4 和知乎文里那套 API。默认 <code>perf_recording_interval=0</code> 等于关。本仓在 <code>llc_env_cfg.setup_port</code> 里改成手工窗口：</p>
+    <pre><code>p.perf_recording_interval = -1;          // 手工 start / stop
+p.perf_exclude_inactive_periods_for_throughput = 1;
+p.perf_inactivity_algorithm_type = EXCLUDE_BEGIN_END;
+// 下列约束必须 ≠ -1，否则 get_perf_metric 报 “not monitored”
+p.perf_max_*_xact_latency / perf_avg_max_* = 1e6;   // 只监测，不卡死
+p.perf_max_read/write_throughput = 1000.0;          // Bytes / ns，上限放宽</code></pre>
+    <p>测窗口：</p>
+    <pre><code>env.axi_sys.master[0].perf_status.start_performance_monitoring();
+// … 00b 激励 …
+env.axi_sys.master[0].perf_status.stop_performance_monitoring();
+avg = perf_status.get_perf_metric(AVG_READ_LATENCY, xacts, 0, interval);
+// READ_THROUGHPUT / WRITE_THROUGHPUT 单位 MB/s
+// AVG/MIN/MAX_*_LATENCY 单位 ns（timescale 1ns/1ps）</code></pre>
+    <p>slave[0] 同一套 API，量的是 DUT→DDR 那一侧。跑：</p>
+    <pre><code>cd tb_axi_vip
+make TEST=llc_test_25_perf_suite sim
+# JSON → build_vip/llc_perf.json</code></pre>
+    <p>8 个窗口都在一个 test 里 start/stop，<code>get_perf_metric(..., interval)</code> 取刚完成的那一档。激励规模按 RTL 能跑完缩过：冷扫 16 line、复用 8 line、matmul N=4 且每元素独占 256B line（不是真 2MB 溢出）。</p>
+
+    <h2 id="dash">7. 第一版实测（RTL · 500 MHz · 无 tRCD）</h2>
+    <p class="lead" style="font-size:16px;margin-top:0">UVM_ERROR=0。这一节是 slave 还没挂 row-buffer 时的基线。默认仿真现在开着 <a href="#dram">§10</a>，冷扫会到 ~103 ns。</p>
+
+    <div class="kpi-grid">
+      <div class="kpi pass"><div class="kpi-body"><div class="num">22 ns</div><div class="lab">热复用命中 · 主机平均读延迟</div></div></div>
+      <div class="kpi"><div class="kpi-body"><div class="num">54 ns</div><div class="lab">冷扫缺失 · 含 128B fill</div></div></div>
+      <div class="kpi warn"><div class="kpi-body"><div class="num">32 ns</div><div class="lab">Bypass 基线 · 每笔打 DDR</div></div></div>
+      <div class="kpi pass"><div class="kpi-body"><div class="num">1.45×</div><div class="lab">复用相对 Bypass 加速（延迟）</div></div></div>
+      <div class="kpi mute"><div class="kpi-body"><div class="num">0</div><div class="lab">复用窗口 DDR 事务 · dram_ratio=0</div></div></div>
+      <div class="kpi"><div class="kpi-body"><div class="num">1.91×</div><div class="lab">8 ID 重叠 vs 串行冷扫墙钟</div></div></div>
+    </div>
+
+    <h3>主机读延迟（AVG，单位 ns）</h3>
+    <div class="panel">
+      <div class="bars">
+        <div class="bar-row wide"><span class="nm">冷扫 Normal</span><div class="bar-track"><div class="bar-fill a" style="width:42%"></div></div><span class="bar-n wide">54.1</span></div>
+        <div class="bar-row wide"><span class="nm">热复用 Normal</span><div class="bar-track"><div class="bar-fill c" style="width:17%"></div></div><span class="bar-n wide">22.0</span></div>
+        <div class="bar-row wide"><span class="nm">同 bank 冷扫</span><div class="bar-track"><div class="bar-fill d" style="width:40%"></div></div><span class="bar-n wide">52.4</span></div>
+        <div class="bar-row wide"><span class="nm">冷扫 Bypass</span><div class="bar-track"><div class="bar-fill b" style="width:25%"></div></div><span class="bar-n wide">32.3</span></div>
+        <div class="bar-row wide"><span class="nm">复用 Bypass</span><div class="bar-track"><div class="bar-fill b" style="width:25%"></div></div><span class="bar-n wide">32.0</span></div>
+        <div class="bar-row wide"><span class="nm">matmul 朴素 N=4</span><div class="bar-track"><div class="bar-fill e" style="width:23%"></div></div><span class="bar-n wide">30.3</span></div>
+        <div class="bar-row wide"><span class="nm">matmul 分块 N=4</span><div class="bar-track"><div class="bar-fill e" style="width:23%"></div></div><span class="bar-n wide">30.2</span></div>
+        <div class="bar-row wide"><span class="nm">8 ID outstanding</span><div class="bar-track"><div class="bar-fill a" style="width:100%"></div></div><span class="bar-n wide">130.3</span></div>
+      </div>
+    </div>
+
+    <h3>主机读吞吐（MB/s）· DRAM 字节比</h3>
+    <div class="chart2">
+      <div class="panel">
+        <h3>READ_THROUGHPUT</h3>
+        <div class="bars">
+          <div class="bar-row"><span class="nm">冷扫 N</span><div class="bar-track"><div class="bar-fill a" style="width:43%"></div></div><span class="bar-n">69</span></div>
+          <div class="bar-row"><span class="nm">复用 N</span><div class="bar-track"><div class="bar-fill c" style="width:100%"></div></div><span class="bar-n">162</span></div>
+          <div class="bar-row"><span class="nm">同 bank</span><div class="bar-track"><div class="bar-fill d" style="width:44%"></div></div><span class="bar-n">72</span></div>
+          <div class="bar-row"><span class="nm">冷扫 Byp</span><div class="bar-track"><div class="bar-fill b" style="width:70%"></div></div><span class="bar-n">114</span></div>
+          <div class="bar-row"><span class="nm">复用 Byp</span><div class="bar-track"><div class="bar-fill b" style="width:71%"></div></div><span class="bar-n">114</span></div>
+          <div class="bar-row"><span class="nm">naive</span><div class="bar-track"><div class="bar-fill e" style="width:50%"></div></div><span class="bar-n">81</span></div>
+          <div class="bar-row"><span class="nm">blocked</span><div class="bar-track"><div class="bar-fill e" style="width:51%"></div></div><span class="bar-n">83</span></div>
+          <div class="bar-row"><span class="nm">8 ID</span><div class="bar-track"><div class="bar-fill a" style="width:84%"></div></div><span class="bar-n">136</span></div>
+        </div>
+      </div>
+      <div class="panel">
+        <h3>dram_ratio = DDR字节 / 主机字节</h3>
+        <div class="bars">
+          <div class="bar-row"><span class="nm">冷扫 N</span><div class="bar-track"><div class="bar-fill a" style="width:100%"></div></div><span class="bar-n">32</span></div>
+          <div class="bar-row"><span class="nm">复用 N</span><div class="bar-track"><div class="bar-fill c" style="width:0%"></div></div><span class="bar-n">0</span></div>
+          <div class="bar-row"><span class="nm">同 bank</span><div class="bar-track"><div class="bar-fill d" style="width:100%"></div></div><span class="bar-n">32</span></div>
+          <div class="bar-row"><span class="nm">冷扫 Byp</span><div class="bar-track"><div class="bar-fill b" style="width:25%"></div></div><span class="bar-n">8</span></div>
+          <div class="bar-row"><span class="nm">复用 Byp</span><div class="bar-track"><div class="bar-fill b" style="width:25%"></div></div><span class="bar-n">8</span></div>
+          <div class="bar-row"><span class="nm">naive</span><div class="bar-track"><div class="bar-fill e" style="width:25%"></div></div><span class="bar-n">8</span></div>
+          <div class="bar-row"><span class="nm">blocked</span><div class="bar-track"><div class="bar-fill e" style="width:25%"></div></div><span class="bar-n">8</span></div>
+          <div class="bar-row"><span class="nm">8 ID</span><div class="bar-track"><div class="bar-fill a" style="width:100%"></div></div><span class="bar-n">32</span></div>
+        </div>
+        <p class="cap" style="margin:10px 0 0">32 = 每次 miss 填 128B、主机只取 4B。8 = Bypass 单拍 32B。0 = 窗口内没有 DDR。</p>
+      </div>
+    </div>
+
+    <h3>Normal vs Bypass（同一地址流）</h3>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 340" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Normal 与 Bypass 对照柱状图">
+        <rect width="1040" height="340" fill="#fffcf6"/>
+        <text x="28" y="28" font-size="14" font-weight="700" fill="#1c1915">主机平均读延迟（ns）</text>
+        <text x="28" y="50" font-size="12" fill="#5c564c">橙 = Normal WB · 蓝 = Bypass · 越矮越好</text>
+        <g font-family="Segoe UI, PingFang SC, sans-serif">
+          <line x1="80" y1="80" x2="80" y2="250" stroke="#ddd4c4"/>
+          <line x1="80" y1="250" x2="520" y2="250" stroke="#ddd4c4"/>
+          <text x="72" y="254" text-anchor="end" font-size="11" fill="#5c564c">0</text>
+          <text x="72" y="194" text-anchor="end" font-size="11" fill="#5c564c">20</text>
+          <text x="72" y="134" text-anchor="end" font-size="11" fill="#5c564c">40</text>
+          <text x="72" y="84" text-anchor="end" font-size="11" fill="#5c564c">60</text>
+          <line x1="80" y1="190" x2="520" y2="190" stroke="#efe6d4"/>
+          <line x1="80" y1="130" x2="520" y2="130" stroke="#efe6d4"/>
+          <rect x="140" y="87.6" width="52" height="162.4" rx="4" fill="#b5471a"/>
+          <text x="166" y="80" text-anchor="middle" font-size="12" font-weight="700" fill="#b5471a">54.1</text>
+          <rect x="200" y="153.3" width="52" height="96.7" rx="4" fill="#4a5a8a"/>
+          <text x="226" y="146" text-anchor="middle" font-size="12" font-weight="700" fill="#4a5a8a">32.3</text>
+          <text x="226" y="272" text-anchor="middle" font-size="13">冷扫（全 miss）</text>
+          <rect x="340" y="184" width="52" height="66" rx="4" fill="#1f4d3a"/>
+          <text x="366" y="176" text-anchor="middle" font-size="12" font-weight="700" fill="#1f4d3a">22.0</text>
+          <rect x="400" y="154" width="52" height="96" rx="4" fill="#4a5a8a"/>
+          <text x="426" y="146" text-anchor="middle" font-size="12" font-weight="700" fill="#4a5a8a">32.0</text>
+          <text x="426" y="272" text-anchor="middle" font-size="13">热复用（第二遍）</text>
+        </g>
+        <text x="560" y="28" font-size="14" font-weight="700" fill="#1c1915">MIN / AVG / MAX 读延迟</text>
+        <text x="560" y="50" font-size="12" fill="#5c564c">横条 = 范围，竖线 = 平均。复用是一条线（全 22 ns）</text>
+        <g font-family="Consolas, monospace" font-size="11">
+          <line x1="720" y1="78" x2="1000" y2="78" stroke="#efe6d4"/>
+          <line x1="720" y1="78" x2="720" y2="300" stroke="#ddd4c4"/>
+          <text x="720" y="72" font-size="10" fill="#5c564c">0</text>
+          <text x="860" y="72" font-size="10" fill="#5c564c">110</text>
+          <text x="1000" y="72" text-anchor="end" font-size="10" fill="#5c564c">220 ns</text>
+          <text x="560" y="108" font-size="12" font-family="Segoe UI, sans-serif">冷扫 N</text>
+          <rect x="776" y="96" width="28" height="12" rx="6" fill="#f8e6dc" stroke="#b5471a"/>
+          <line x1="789" y1="92" x2="789" y2="112" stroke="#b5471a" stroke-width="2"/>
+          <text x="560" y="140" font-size="12" font-family="Segoe UI, sans-serif">复用 N</text>
+          <rect x="748" y="128" width="1" height="12" rx="1" fill="#1f4d3a"/>
+          <line x1="748" y1="124" x2="748" y2="144" stroke="#1f4d3a" stroke-width="2"/>
+          <text x="560" y="172" font-size="12" font-family="Segoe UI, sans-serif">同 bank</text>
+          <rect x="776" y="160" width="23" height="12" rx="6" fill="#f7edd8" stroke="#8a6a3a"/>
+          <line x1="787" y1="156" x2="787" y2="176" stroke="#8a6a3a" stroke-width="2"/>
+          <text x="560" y="204" font-size="12" font-family="Segoe UI, sans-serif">冷扫 Byp</text>
+          <rect x="756" y="192" width="10" height="12" rx="6" fill="#e8ebf4" stroke="#4a5a8a"/>
+          <line x1="761" y1="188" x2="761" y2="208" stroke="#4a5a8a" stroke-width="2"/>
+          <text x="560" y="236" font-size="12" font-family="Segoe UI, sans-serif">复用 Byp</text>
+          <rect x="756" y="224" width="10" height="12" rx="6" fill="#e8ebf4" stroke="#4a5a8a"/>
+          <line x1="761" y1="220" x2="761" y2="240" stroke="#4a5a8a" stroke-width="2"/>
+          <text x="560" y="268" font-size="12" font-family="Segoe UI, sans-serif">8 ID OOO</text>
+          <rect x="791" y="256" width="199" height="12" rx="6" fill="#f8e6dc" stroke="#b5471a"/>
+          <line x1="886" y1="252" x2="886" y2="272" stroke="#b5471a" stroke-width="2"/>
+          <text x="560" y="300" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">OOO 长尾到 212 ns：MSHR / ROB 排队，不是单笔变慢。</text>
+        </g>
+      </svg>
+      <p class="cap">冷路径 Bypass 反而更短（不填 128B）。复用路径 Normal 明显赢：22 ns vs 32 ns，且 DDR 为 0。</p>
+    </div>
+
+    <h3>墙钟与重叠</h3>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 220" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="墙钟对比">
+        <rect width="1040" height="220" fill="#fffcf6"/>
+        <text x="28" y="28" font-size="14" font-weight="700">8 笔冷读的墙钟（串行 vs 8 ID 重叠）</text>
+        <text x="28" y="50" font-size="12" fill="#5c564c">串行按冷扫 16 笔的一半折算 = 469 ns；OOO 实测窗口 246 ns</text>
+        <text x="28" y="88" font-size="13">串行 wait_rsp=1</text>
+        <rect x="200" y="72" width="469" height="28" rx="6" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="684" y="91" font-size="13" fill="#b5471a">469 ns</text>
+        <text x="28" y="136" font-size="13">8 ID outstanding</text>
+        <rect x="200" y="120" width="246" height="28" rx="6" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="460" y="139" font-size="13" fill="#1f4d3a">246 ns · 1.91×</text>
+        <text x="28" y="184" font-size="13" fill="#5c564c">单笔 AVG 从 54 ns 升到 130 ns，但 fill 在 slave 口叠起来（slave 吞吐 2.3 → 5.1 GB/s）。Lab5 要的是墙钟，不是单笔。</text>
+      </svg>
+    </div>
+
+    <h2 id="table">8. 完整表</h2>
+    <p>原始 JSON：<code>build_vip/llc_perf.json</code>。墙钟已把 <code>$realtime</code> 的 ps 换成 ns。主机访问都是 32b 单拍。DDR 字节 = beats × 32B。</p>
+    <table>
+      <thead>
+        <tr>
+          <th>case</th><th>CTRL</th><th>host R/W</th>
+          <th>AVG/MIN/MAX rd (ns)</th><th>rd MB/s</th>
+          <th>AVG wr</th><th>DDR rd×beats</th><th>墙钟 ns</th><th>dram_ratio</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>stream_cold_rd_normal</code></td><td>Normal</td><td>16 / 0</td>
+          <td>54.1 / 44 / 66</td><td>69.0</td><td>—</td><td>16 × 64</td><td>938</td><td>32</td>
+        </tr>
+        <tr>
+          <td><code>reuse_rd_normal</code></td><td>Normal</td><td>8 / 0</td>
+          <td>22.0 / 22 / 22</td><td>161.6</td><td>—</td><td>0 × 0</td><td>208</td><td>0</td>
+        </tr>
+        <tr>
+          <td><code>same_bank_rd_normal</code></td><td>Normal</td><td>16 / 0</td>
+          <td>52.4 / 44 / 62</td><td>71.9</td><td>—</td><td>16 × 64</td><td>900</td><td>32</td>
+        </tr>
+        <tr>
+          <td><code>stream_cold_rd_bypass</code></td><td>Bypass</td><td>16 / 0</td>
+          <td>32.3 / 28 / 36</td><td>113.9</td><td>—</td><td>16 × 16</td><td>572</td><td>8</td>
+        </tr>
+        <tr>
+          <td><code>reuse_rd_bypass</code></td><td>Bypass</td><td>8 / 0</td>
+          <td>32.0 / 28 / 36</td><td>114.3</td><td>—</td><td>8 × 8</td><td>290</td><td>8</td>
+        </tr>
+        <tr>
+          <td><code>matmul_naive_n4</code></td><td>Normal</td><td>128 / 64</td>
+          <td>30.3 / 22 / 70</td><td>81.4</td><td>30.5</td><td>48 × 192</td><td>6320</td><td>8</td>
+        </tr>
+        <tr>
+          <td><code>matmul_blocked_n4</code></td><td>Normal</td><td>128 / 64</td>
+          <td>30.2 / 22 / 70</td><td>82.8</td><td>29.7</td><td>48 × 192</td><td>6218</td><td>8</td>
+        </tr>
+        <tr>
+          <td><code>stream_ooo_8id</code></td><td>Normal</td><td>8 / 0</td>
+          <td>130.3 / 56 / 212</td><td>135.6</td><td>—</td><td>8 × 32</td><td>246</td><td>32</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>slave 口（DDR）补充：冷扫 fill 平均 20.1 ns、吞吐 2.29 GB/s；OOO 叠 fill 到 5.07 GB/s。Bypass 单拍 slave 延迟 6 ns、约 1 GB/s——只搬 32B，不是 128B。</p>
+
+    <h2 id="read">9. 这版数说明什么</h2>
+    <ol>
+      <li><strong>命中是真的快，而且挡掉了全部 DDR。</strong> 热复用 8 笔读：主机 22 ns 一根直线（min=max），<code>ddr_rd=0</code>，吞吐从冷扫 69 MB/s 升到 162 MB/s。相对 Bypass 复用（32 ns、仍然每笔打 DDR）延迟加速 1.45×。这是 00b「少浪费」该有的形状。</li>
+      <li><strong>冷扫 Bypass 比 Normal 更快，不是 bug。</strong> 32 ns vs 54 ns。Normal miss 要等 128B / 4-beat fill（scoreboard <code>ddr_rdb=64</code>），Bypass 只搬当前 32B 拍（<code>ddr_rdb=16</code>）。00b §5 写过：冷 DMA 上 Bypass 前端带宽可以更高。比的是复用和 <code>dram_ratio</code>，不是冷扫描峰值。</li>
+      <li><strong>同 bank 在 wait_rsp=1 时看不出交错收益。</strong> 52.4 ns vs 冷扫 54.1 ns，几乎一样——每笔等完再发，四家店轮不到并行。交错要和 Lab5 一起看：8 ID 同时 outstanding，墙钟 246 ns vs 串行折算 469 ns（1.91×），slave 吞吐 2.3→5.1 GB/s。单笔 AVG 升到 130 ns、MAX 212 ns，是 ROB/MSHR 排队长尾。</li>
+      <li><strong>N=4 matmul 分块几乎没差。</strong> 朴素 6.32 µs / 30.3 ns，分块 6.22 µs / 30.2 ns，都是 48 次 128B fill（3 个 4×4 矩阵、每元素一条 line）。工作集 48 line ≪ 2MB，00c 说过 N=64 都压不住 LLC。这一版只证明地址流能跑通、hit/miss 混在 22–70 ns；要看分块，得把 N 放到工作集溢出。</li>
+      <li><strong>绝对带宽被 32b + 串行握手钉死。</strong> 口峰值 32B × 500 MHz = 16 GB/s，测到的是 70–160 MB/s。换 256b burst、或继续加 outstanding，数字才会靠近口。VIP 存储没有 tRCD，256B line 吃 row-buffer 这条在本 TB 仍然量不出来。</li>
+    </ol>
+    <div class="ok">结论（无时序那一版）：VIP §4.4 已经能出可对照的延迟和吞吐。Cache 热复用相对 Bypass 赢 1.45× 且 <code>dram_ratio=0</code>。带 tRCD 的第二版见 <a href="#dram">§10</a>。</div>
+
+    <h2 id="dram">10. AXI 口上的 DRAM row-buffer（2026-09-23）</h2>
+    <p>不换协议。VIP slave 仍是 <code>svt_axi_slave_memory_sequence</code> 的存储器；<code>llc_ddr_timing_mem_seq</code> 在 randomize 之后改 <code>rvalid_delay</code> / <code>bvalid_delay</code>。每 bank 记一行 open row：</p>
+    <table>
+      <thead><tr><th></th><th>怎么判</th><th>付的时钟（默认 500 MHz）</th></tr></thead>
+      <tbody>
+        <tr><td>同行</td><td>同 <code>bank</code> 且 <code>row</code> 已打开</td><td>CL + 后续 tCCD（8 + 2）</td></tr>
+        <tr><td>换行</td><td>同 bank 另一 row</td><td>tRP + tRCD + CL（8+8+8）</td></tr>
+        <tr><td>换 bank</td><td>addr[9:8] 不同（page=256B）</td><td>ACT 只隔 tRRD=4，可并行</td></tr>
+      </tbody>
+    </table>
+    <p>默认 page=256B，和 LLC line 对齐：两个 128B sector 只差 bit7，一定同行。关：<code>+DDR_TIMING=0</code>。改 page：<code>+DDR_PAGE_BYTES=2048</code>。</p>
+    <pre><code>make TEST=llc_test_25_perf_suite sim          # 默认开
+make TEST=llc_test_02_wr_rd_miss_hit DDR_TIMING=0 sim</code></pre>
+
+    <div class="kpi-grid">
+      <div class="kpi pass"><div class="kpi-body"><div class="num">4 / 4</div><div class="lab">sector1 fill · DRAM page hit</div></div></div>
+      <div class="kpi"><div class="kpi-body"><div class="num">52.5 ns</div><div class="lab">slave 同行 fill（CL only）</div></div></div>
+      <div class="kpi warn"><div class="kpi-body"><div class="num">67.1 ns</div><div class="lab">slave 冷扫 fill（tRCD+CL）</div></div></div>
+      <div class="kpi pass"><div class="kpi-body"><div class="num">1.28×</div><div class="lab">同行相对换行 · slave 延迟</div></div></div>
+      <div class="kpi"><div class="kpi-body"><div class="num">85 vs 103</div><div class="lab">主机：sector1 hit vs 冷扫 miss</div></div></div>
+      <div class="kpi mute"><div class="kpi-body"><div class="num">1.60 GB/s</div><div class="lab">8 ID 重叠 · slave 吞吐（错 bank）</div></div></div>
+    </div>
+
+    <h3>slave 口 fill 延迟：换行 vs 同行</h3>
+    <div class="chart2">
+      <div class="panel">
+        <h3>AVG 读延迟（ns）</h3>
+        <div class="bars">
+          <div class="bar-row wide"><span class="nm">冷扫 page miss</span><div class="bar-track"><div class="bar-fill a" style="width:79%"></div></div><span class="bar-n wide">67.1</span></div>
+          <div class="bar-row wide"><span class="nm">同 bank 换行</span><div class="bar-track"><div class="bar-fill d" style="width:85%"></div></div><span class="bar-n wide">71.8</span></div>
+          <div class="bar-row wide"><span class="nm">sector1 同行 hit</span><div class="bar-track"><div class="bar-fill c" style="width:62%"></div></div><span class="bar-n wide">52.5</span></div>
+          <div class="bar-row wide"><span class="nm">Bypass 单拍 miss</span><div class="bar-track"><div class="bar-fill b" style="width:63%"></div></div><span class="bar-n wide">53.3</span></div>
+          <div class="bar-row wide"><span class="nm">8 ID 重叠 miss</span><div class="bar-track"><div class="bar-fill a" style="width:88%"></div></div><span class="bar-n wide">74.8</span></div>
+        </div>
+      </div>
+      <div class="panel">
+        <h3>page hit / miss（窗口内）</h3>
+        <div class="bars">
+          <div class="bar-row wide"><span class="nm">冷扫</span><div class="bar-track"><div class="bar-fill a" style="width:100%"></div></div><span class="bar-n wide">0 / 16</span></div>
+          <div class="bar-row wide"><span class="nm">同 bank</span><div class="bar-track"><div class="bar-fill d" style="width:100%"></div></div><span class="bar-n wide">0 / 16</span></div>
+          <div class="bar-row wide"><span class="nm">sector1</span><div class="bar-track"><div class="bar-fill c" style="width:0%"></div></div><span class="bar-n wide">4 / 0</span></div>
+          <div class="bar-row wide"><span class="nm">LLC 复用</span><div class="bar-track"><div class="bar-fill c" style="width:0%"></div></div><span class="bar-n wide">无 DDR</span></div>
+          <div class="bar-row wide"><span class="nm">8 ID</span><div class="bar-track"><div class="bar-fill a" style="width:100%"></div></div><span class="bar-n wide">0 / 8</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 240" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="256B line 同行 fill">
+        <rect width="1040" height="240" fill="#fffcf6"/>
+        <text x="28" y="28" font-size="14" font-weight="700">同一 256B line：sector0 预热打开 row，sector1 fill 只付 CL</text>
+        <rect x="28" y="52" width="300" height="70" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="178" y="82" text-anchor="middle" font-size="14" font-weight="700">sector0 @ +0x00</text>
+        <text x="178" y="104" text-anchor="middle" font-size="12" fill="#5c564c">LLC miss · DRAM ACT+RD</text>
+        <path d="M328 87 H400" fill="none" stroke="#1f4d3a" stroke-width="2"/>
+        <rect x="400" y="52" width="300" height="70" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="550" y="82" text-anchor="middle" font-size="14" font-weight="700">sector1 @ +0x80</text>
+        <text x="550" y="104" text-anchor="middle" font-size="12" fill="#5c564c">LLC miss · DRAM page hit</text>
+        <rect x="740" y="52" width="260" height="70" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="870" y="82" text-anchor="middle" font-size="14" font-weight="700">slave 67 → 52 ns</text>
+        <text x="870" y="104" text-anchor="middle" font-size="12" fill="#5c564c">少付 tRCD=16 ns</text>
+        <text x="28" y="160" font-size="13" fill="#5c564c">page=256B，row=addr[47:10]，bank=addr[9:8]。两个 sector 一定同行。每个 bank 只预热 1 条 line，否则后写会把 open row 换掉。</text>
+        <text x="28" y="186" font-size="13" fill="#5c564c">差值约 15 ns（slave）/ 18 ns（主机），对齐 tRCD=8 ck。剩下的是 4-beat 搬运和 LLC 开销，同行换行都要付。</text>
+        <text x="28" y="212" font-size="13" fill="#5c564c">8 ID 冷扫 slave 吞吐 1.60 GB/s vs 串行 0.98 GB/s：错 bank 的 ACT 叠在一起。wait_rsp=1 时同 bank 换行看不出并行。</text>
+      </svg>
+      <p class="cap">这是 00「256B line 吃 row-buffer」在本 TB 里能量到的形状。不是 JEDEC 颗粒，没有 tFAW / refresh。</p>
+    </div>
+
+    <p>带时序之后冷扫主机从 54 ns 升到 103 ns、Bypass 从 32 ns 升到 82 ns：每笔 miss 都在付 ACT。LLC 复用仍是 22 ns（不打 DDR），相对 Bypass 从 1.45× 拉到 <strong>3.7×</strong>。这才是「开门贵、复印件便宜」该有的对照。</p>
+    <div class="pager" id="pager"></div>
+  </main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

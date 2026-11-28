@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>14 布线过程 · LLC RTL</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">LLC RTL</div>
+    <h1>Last Level Cache</h1>
+    <div class="tag">AXI5 · PIPT · Sectored</div>
+    <nav id="nav"></nav>
+  </aside>
+  <main>
+    <div class="crumb">文档 / 综合</div>
+    <h1 class="page">14 布线过程记录</h1>
+    <p class="lead">在 CTS 存盘块上布时钟、收 hold、布信号。本页记下<strong>依据、改了什么、hold 怎么收</strong>，以及第一次 <code>route_opt</code> 和增量 <code>route_opt</code> 差在哪。看板数字随 <code>bash syn/scripts/run_route.sh</code> 更新。</p>
+    <div class="jump">
+      <a href="#dash">本次看板</a>
+      <a href="#why">布时钟依据</a>
+      <a href="#chg">修改点</a>
+      <a href="#hold">收 hold</a>
+      <a href="#run">怎么跑</a>
+      <a href="#snap">分步快照</a>
+      <a href="#log">过程时间线</a>
+      <a href="#incr">增量 route_opt</a>
+      <a href="#limit">不是签核</a>
+    </div>
+
+    <h2 id="dash">本次看板 · 2026-09-21</h2>
+    <p style="color:var(--muted);font-size:13px;margin:0 0 8px">起点：CTS 2026-09-21 13:49 · 工作库 <code>syn/icc/work/llc_lib_route</code>（复本，不碰 GUI 正在看的 <code>llc_lib</code>）· 原始 <code>syn/icc/reports/route/</code></p>
+    <div class="verdict" style="background:#fffbeb;border-color:#e0c86a" id="verdict">
+      <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M14 4l12 20H2L14 4z" fill="#6a5200"/><path d="M14 12v6" stroke="#fff4c8" stroke-width="2.2" stroke-linecap="round"/><circle cx="14" cy="21.2" r="1.2" fill="#fff4c8"/></svg>
+      <div>
+        <strong>布线跑完（1114 s）· 不是签核</strong>
+        <span>时钟已上金属；hold −0.14 / 17k → −0.01 / 100。setup 因真线 RC 从 −0.00 落到 −0.11（263 条）。
+        SPEF 已写。剩余 3157 DRC（短路 1604）、1 条开路。无 PG mesh。</span>
+      </div>
+    </div>
+    <div class="kpi-grid" id="kpis">
+      <div class="kpi pass">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="12" fill="none" stroke="#1f4d3a" stroke-width="2"/><path d="M8 14.5l4 4 8-9" fill="none" stroke="#1f4d3a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <div class="kpi-body"><div class="num">时钟已布</div><div class="lab">M3–M6 · 9 级 · skew 0.27</div></div>
+      </div>
+      <div class="kpi warn">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M14 4l12 20H2L14 4z" fill="none" stroke="#6a5200" stroke-width="2" stroke-linejoin="round"/><path d="M14 12v6" stroke="#6a5200" stroke-width="2" stroke-linecap="round"/><circle cx="14" cy="21" r="1.2" fill="#6a5200"/></svg>
+        <div class="kpi-body"><div class="num">hold −0.01</div><div class="lab">03 · 100 条 · 原 −0.14 / 17k</div></div>
+      </div>
+      <div class="kpi warn">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M6 18h16M8 18V8h12v10" fill="none" stroke="#6a5200" stroke-width="2"/><path d="M8 14h12" stroke="#6a5200" stroke-width="2"/></svg>
+        <div class="kpi-body"><div class="num">setup −0.11</div><div class="lab">03 · 263 条 · 真线 2.11 ns</div></div>
+      </div>
+      <div class="kpi pass">
+        <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><rect x="5" y="8" width="18" height="14" rx="2" fill="none" stroke="#1f4d3a" stroke-width="2"/><path d="M10 13h8M10 17h5" stroke="#1f4d3a" stroke-width="1.6"/></svg>
+        <div class="kpi-body"><div class="num">SPEF 已写</div><div class="lab">tt + ff · 105 365 网已布</div></div>
+      </div>
+    </div>
+
+    <h2 id="log">过程时间线</h2>
+    <table>
+      <thead><tr><th>时间</th><th>步骤</th><th>依据 / 结果</th></tr></thead>
+      <tbody>
+        <tr><td>CTS 13:49</td><td><code>build_clock</code> 完成</td><td>9 级 / 1071 repeater / setup −0.01 / hold −0.14 / skew 0.26 ns。无金属。</td></tr>
+        <tr><td>探路</td><td><code>clock_opt -list_only</code></td><td>本机阶段：<code>build_clock</code> → <code>route_clock</code> → <code>final_opto</code>。<code>route_opt -list_only</code> 不存在。</td></tr>
+        <tr><td>脚本</td><td>新增 <code>run_route.tcl</code> / <code>run_route.sh</code></td><td>工作库复制为 <code>llc_lib_route</code>，不抢 GUI 的 <code>llc_lib</code>。时钟规则重申 M3–M6。</td></tr>
+        <tr><td>文档</td><td><code>docs/14_route.html</code></td><td>记下依据、修改点、hold 机理；数字随快照填。</td></tr>
+        <tr><td>15:36</td><td><code>bash syn/scripts/run_route.sh</code></td><td>复制 <code>llc_lib</code> → <code>llc_lib_route</code>，GUI 继续开着。日志 <code>syn/icc/logs/route.log</code>。</td></tr>
+        <tr><td>15:37:05</td><td><code>00_pre</code></td><td>setup −0.01 / 3 条；hold −0.14 / TNS −261 / 17 301 条；TT skew 0.26、latency 0.35、9 级、1071 repeater。与 CTS 13:49 对齐，确认没走错块。</td></tr>
+        <tr><td>15:37:56</td><td><code>01_route_clock</code></td><td>setup 仍 −0.01 / 3；hold 仍 −0.14（TNS −260 / 17 275）。skew 0.26、latency 0.36。时钟线长 49.9k → 52.4k。叶数不变。依据：此步只铺金属。</td></tr>
+        <tr><td>15:37 后</td><td><code>final_opto</code> · 664 s</td><td>Phase 13 HOLD-COST 253 → Phase 17 插 delay 后 0.04；叶 88k → 105k。CCD 开着。收尾 THV 0.44 / 366 条。</td></tr>
+        <tr><td>15:48:00</td><td><code>02_final_opto</code></td><td>hold −0.14 → −0.01（TNS −261 → −0.44）；setup −0.00 / 1 条；面积 76.0k → 82.5k；skew 0.27 ns；repeater 1071 → 1074。</td></tr>
+        <tr><td>15:48 后</td><td><code>route_opt</code> · 441 s</td><td>105 365 / 105 367 网详细布完。setup 因真线落到 −0.11。hold 再收到 100 条。</td></tr>
+        <tr><td>15:55:22</td><td><code>03_route_opt</code></td><td>setup −0.11 / 263 条 / TNS −14.4；hold −0.01 / 100 条 / TNS −0.11；面积 82.2k；skew 0.27 ns。</td></tr>
+        <tr><td>15:55</td><td>写出网表 / SPEF</td><td><code>llc_top.routed.v</code>；<code>llc_top.spef.typical_25.spef</code>（tt）+ <code>llc_top.spef.rcbest_25.spef</code>（ff）。</td></tr>
+        <tr><td>收尾</td><td>DRC</td><td>本机无 <code>report_route_drc</code>。日志末：3157 DRC（短路 1604、异网间距 827），1 开路。无 PG、无 antenna。</td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="why">布时钟的依据</h2>
+    <p>CTS 只做了 <code>build_clock</code>：插了 1071 个 repeater、9 级树，<strong>没有金属</strong>。GUI 里核是标准单元色块，时钟网还是估计 RC（CTO）。要得到能抽 SPEF 的延迟，必须把 <code>ZCTS*</code> 网详细布到金属层上。</p>
+    <table>
+      <thead><tr><th>决定</th><th>依据</th><th>不采用</th></tr></thead>
+      <tbody>
+        <tr><td>从存盘块接着做，不重跑 CTS</td><td>树和单元坐标已经有了；<code>run_cts.sh</code> 会 <code>file delete</code> 整个库</td><td>再 <code>place_opt</code> / <code>build_clock</code></td></tr>
+        <tr><td>工作库复制为 <code>llc_lib_route</code></td><td>GUI 进程锁着 <code>llc_lib</code>（NDM-029）；复本去掉 lock，版图窗口可继续看 CTS 快照</td><td><code>open_block -force</code> 抢锁（会打崩 GUI）</td></tr>
+        <tr><td>时钟层 M3–M6</td><td>TSMC 28 7T：M1/M2 是标准单元电源轨和针脚。CTS 已设 <code>set_clock_routing_rules</code>。打开块后再设一次，避免存盘丢选项</td><td>M1 走时钟（和轨短路）；一上来就 M7–M9（这层 SMOKE 时钟电容没必要）</td></tr>
+        <tr><td>先 <code>route_clock</code> 再 <code>final_opto</code></td><td>本机 <code>clock_opt -list_only</code> 三步：<code>build_clock</code> → <code>route_clock</code>（detailed routing of clock nets）→ <code>final_opto</code>（datapath optimization based on synthesized clocks）。拆开才能对比 hold</td><td>一条 <code>clock_opt</code> 打穿（数字对不上哪一步改的）</td></tr>
+        <tr><td>信号最后 <code>route_opt</code></td><td>时钟金属先固定，信号绕开时钟 NDR；ALU 1.91 ns 第一次带真线电容</td><td>先 <code>route_opt</code> 再布时钟（信号占掉时钟通道）</td></tr>
+      </tbody>
+    </table>
+    <p>起点数字（CTS 13:49，见 <a href="13_cts.html#dash">13 看板</a>）：setup WNS −0.01 / 3 条；hold WNS −0.14 / TNS −261 / 17 301 条；TT skew 0.26 ns；latency 0.09–0.35 ns。</p>
+
+    <h2 id="chg">修改点（相对 CTS 脚本）</h2>
+    <table>
+      <thead><tr><th>项</th><th>CTS（<code>run_cts.tcl</code>）</th><th>本次布线</th></tr></thead>
+      <tbody>
+        <tr><td>入口</td><td><code>create_lib</code> + 读 <code>mapped.v</code></td><td><code>open_lib llc_lib_route</code></td></tr>
+        <tr><td>floorplan / pin / place</td><td>做</td><td>不做</td></tr>
+        <tr><td><code>clock_opt</code></td><td><code>-from build_clock -to build_clock</code></td><td><code>route_clock</code> 然后 <code>final_opto</code></td></tr>
+        <tr><td>信号</td><td>无</td><td><code>route_opt</code></td></tr>
+        <tr><td>报告</td><td>一套最终 rpt</td><td>四份快照：<code>00_pre</code> → <code>01_route_clock</code> → <code>02_final_opto</code> → <code>03_route_opt</code></td></tr>
+        <tr><td>网表</td><td><code>llc_top.cts.v</code></td><td><code>llc_top.routed.v</code> + SPEF</td></tr>
+        <tr><td>CCD</td><td>未开</td><td><code>clock_opt.flow.enable_ccd true</code>（final_opto 前，失败则 catch）</td></tr>
+        <tr><td>旋钮</td><td>—</td><td><code>defaults.tcl</code> 增加 <code>CLK_MIN_LAYER</code> / <code>CLK_MAX_LAYER</code> / <code>ROUTE_LIB_NAME</code></td></tr>
+      </tbody>
+    </table>
+    <p>新文件：<code>syn/icc/run_route.tcl</code>、<code>syn/scripts/run_route.sh</code>。CTS 脚本不改流程，避免和 GUI 存盘打架。</p>
+
+    <h2 id="hold">收 hold 的过程</h2>
+    <p>CTS 后最差 hold（<code>timing_hold.rpt</code> 第一条）：</p>
+    <div class="budget">发射时钟  0.17 ns   （<code>cur_reg_wdata__238_/CP</code>）
+最短数据  0.16 ns
+到达      0.33 ns
+捕获时钟  0.35 ns   （<code>cmd_reg_beat_data__238_/CP</code>，比发射晚 0.18）
+uncertainty + 库 hold  0.12
+要求      0.47 ns
+slack     0.33 − 0.47 = −0.14
+</div>
+    <p>不是 ALU 太快到「还没长树」，是 <strong>同一拍里捕获比发射晚</strong>。global skew 0.26 ns 里，<code>u_mst/cmd_reg</code> 在慢端（0.35）、部分 <code>cap_reg</code> 在快端（0.09）。</p>
+    <div class="flow">
+      <div><strong>1 route_clock</strong> 先把时钟变成真金属。skew / latency 会变，hold 可能略好或略差——这一步<strong>不主动插 delay</strong>，只换 RC 模型。</div>
+      <div><strong>2 final_opto</strong> 手册原句：datapath optimization based on synthesized clocks。在已传播时钟上插缓冲/delay、改尺寸、CCD。这是收 −0.14 的主步骤。</div>
+      <div><strong>3 route_opt</strong> 信号线 RC 进来后 hold 还会再动。不再为 hold 单独长树。</div>
+    </div>
+    <p>对比时只看 <code>Path Group clk</code> + <code>func_ff</code> 的 Worst Hold Violation。IO 组（<code>in2reg</code>）没有 pin 时序，忽略。</p>
+    <p><code>final_opto</code> 墙钟 664 s。工具内部 HOLD-COST（即 THV）轨迹：</p>
+    <table>
+      <thead><tr><th>阶段</th><th>HOLD-COST</th><th>叶单元</th><th>面积 µm²</th></tr></thead>
+      <tbody>
+        <tr><td>01 结束 / Phase 4</td><td>259.62</td><td>88 154</td><td>76 036</td></tr>
+        <tr><td>Phase 13</td><td>253.27</td><td>88 415</td><td>75 895</td></tr>
+        <tr><td>Phase 17（主插 delay）</td><td>0.04</td><td>104 960</td><td>82 791</td></tr>
+        <tr><td>Phase 32</td><td>0.01</td><td>106 405</td><td>83 627</td></tr>
+        <tr><td>收尾 QoR</td><td>0.44（366 条）</td><td>104 047</td><td>82 547</td></tr>
+      </tbody>
+    </table>
+    <p>Phase 17 一次把 17k 条 skew 型 hold 几乎打掉。Buf/Inv 18 095 → 33 419。时钟 repeater 只多 3 个（1071 → 1074），<strong>没有再长一层树</strong>。</p>
+    <p>03 之后最差 hold 换成 <code>ev_s0_reg → cmd_reg_data0</code>：发射 0.18 / 捕获 0.20，数据 0.13，uncertainty 0.10 仍占大头。条数 366 → 100，TNS −0.44 → −0.11。</p>
+    <p>setup：ALU 路径第一次带真线，clk 组 WNS −0.00 → −0.11，TNS −14.4，263 条。关键路径 1.99 → 2.11 ns。</p>
+    <div class="ok">四份快照的 hold 线：<code>01</code> 几乎不变（−0.14），<code>02</code> 收到 −0.01，<code>03</code> 维持 −0.01 且条数再降。hold 修在 final_opto，依据成立。</div>
+    <table>
+      <thead><tr><th>快照</th><th>setup WNS / 条</th><th>hold WNS / 条</th><th>TT skew</th><th>备注</th></tr></thead>
+      <tbody>
+        <tr><td>CTS 13:49</td><td>−0.01 / 3</td><td>−0.14 / 17 301</td><td>0.26 ns</td><td>无金属</td></tr>
+        <tr><td><code>00_pre</code> 15:37</td><td>−0.01 / 3</td><td>−0.14 / 17 301</td><td>0.26 ns</td><td>复本对齐 CTS</td></tr>
+        <tr><td><code>01_route_clock</code> 15:37</td><td>−0.01 / 3</td><td>−0.14 / 17 275</td><td>0.26 ns</td><td>真时钟 RC；hold 几乎不动</td></tr>
+        <tr><td><code>02_final_opto</code> 15:48</td><td>−0.00 / 1</td><td>−0.01 / 366</td><td>0.27 ns</td><td>主收 hold；+6.5k µm² delay</td></tr>
+        <tr><td><code>03_route_opt</code> 15:55</td><td>−0.11 / 263</td><td>−0.01 / 100</td><td>0.27 ns</td><td>真线 RC；setup 变差符合预期</td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="run">怎么跑</h2>
+    <pre><code>source setup.sh
+bash syn/scripts/run_route.sh</code></pre>
+    <p>脚本会 <code>cp -a syn/icc/work/llc_lib syn/icc/work/llc_lib_route</code> 并删 lock。ICC2 GUI 可以继续开着 CTS 那份。日志 <code>syn/icc/logs/route.log</code>。搜 <code>ICC2: snapshot</code>、<code>Ending 'clock_opt</code>、<code>Ending 'route_opt</code>。</p>
+    <p>看图（布完之后）：</p>
+    <pre><code>icc2_shell -gui
+open_lib syn/icc/work/llc_lib_route
+open_block llc_top</code></pre>
+
+    <h2 id="snap">分步快照文件</h2>
+    <table>
+      <thead><tr><th>文件</th><th>何时</th></tr></thead>
+      <tbody>
+        <tr><td><code>syn/icc/reports/route/00_pre_*.rpt</code></td><td>布线前</td></tr>
+        <tr><td><code>syn/icc/reports/route/01_route_clock_*.rpt</code></td><td>时钟金属后</td></tr>
+        <tr><td><code>syn/icc/reports/route/02_final_opto_*.rpt</code></td><td>收 hold 后</td></tr>
+        <tr><td><code>syn/icc/reports/route/03_route_opt_*.rpt</code></td><td>信号布完</td></tr>
+        <tr><td><code>syn/icc/netlist/llc_top.routed.v</code></td><td>布线网表</td></tr>
+        <tr><td><code>syn/icc/netlist/llc_top.spef.typical_25.spef</code></td><td>TT SPEF（给 PT）</td></tr>
+        <tr><td><code>syn/icc/netlist/llc_top.spef.rcbest_25.spef</code></td><td>FF SPEF</td></tr>
+        <tr>        <td><code>syn/icc/logs/route.log</code></td><td>全过程日志 · 1114 s</td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="incr">增量 route_opt 是什么</h2>
+    <p>PT 把 setup 钉在 −0.11 之后，下一刀不是重做布线，也不是在 PT 里改网表。「增量 <code>route_opt</code>」指：<strong>从已经布完的块上再跑一刀优化，专门收 setup</strong>。脚本已落地；宏版实跑记录在 <a href="21_incr_route_tsram.html">21</a>。</p>
+
+    <h3>整条后端里现在停在哪</h3>
+    <div class="flow">
+      <div><strong>DC</strong> 理想时钟、互连 ≈ 0。ALU 路径 slack 0.00（贴边）。网表 <code>mapped.v</code>。</div>
+      <div><strong>place + CTS <code>build_clock</code></strong> 单元坐标 + 9 级树，<em>没有金属</em>。setup −0.01 / hold −0.14。库 <code>llc_lib</code>。</div>
+      <div><strong>第一次布线（已经跑过）</strong> 从 CTS 复本 <code>llc_lib_route</code> 做 <code>route_clock</code> → <code>final_opto</code> → <code>route_opt</code>。hold −0.01，setup 因真线落到 −0.11。写出 routed.v + SPEF。</div>
+      <div><strong>PT（已经跑过）</strong> 只读网表和 SPEF，算出同样的 −0.11 / −0.01，写出 SDF。<em>PT 不改版图。</em></div>
+      <div><strong>增量 route_opt</strong> 打开已经 routed 的块，<em>不再</em> place / CTS / 布时钟 / 收 hold，只再优化信号和单元尺寸。宏版走 <code>llc_lib_tsram_incr</code>，见 <a href="21_incr_route_tsram.html">21</a>。黑盒入口是 <code>bash syn/scripts/run_incr_route.sh</code>。</div>
+    </div>
+    <p>ICC2 里几个命令各管一段，不要混：</p>
+    <table>
+      <thead><tr><th>命令</th><th>改什么</th><th>本 IP 何时用过</th><th>增量这一刀还做吗</th></tr></thead>
+      <tbody>
+        <tr><td><code>place_opt</code></td><td>摆单元</td><td>CTS 脚本里，已经定死坐标</td><td>否</td></tr>
+        <tr><td><code>clock_opt -from build_clock</code></td><td>长时钟树（插 repeater）</td><td>13 CTS，1071 个</td><td>否</td></tr>
+        <tr><td><code>clock_opt -from route_clock</code></td><td>时钟网铺到 M3–M6</td><td>14 第一次布线 01</td><td>否</td></tr>
+        <tr><td><code>clock_opt -from final_opto</code></td><td>按已传播时钟插 delay / 改尺寸，主收 hold</td><td>14 第一次 02，−0.14 → −0.01</td><td>否（再插 delay 会打 setup）</td></tr>
+        <tr><td><code>route_opt</code></td><td>信号详细布线 + 时序驱动的 size / 绕线</td><td>14 第一次 03，setup 落到 −0.11</td><td><strong>是，再跑一次</strong></td></tr>
+      </tbody>
+    </table>
+    <p><code>route_opt</code> 这个名字容易误会：第一次调用时它的主任务是「把还没布的信号网布完」；增量再调用时网已经布过了，工具改的是 <strong>size-up、局部拆缓冲、把违例网重布</strong>，不是从空白再铺一遍芯片。</p>
+
+    <h3>「增量」相对「第一次」差在哪</h3>
+    <table>
+      <thead><tr><th></th><th>第一次 <code>run_route.sh</code></th><th>增量（已落地）</th></tr></thead>
+      <tbody>
+        <tr><td>起点</td><td>CTS 库 <code>llc_lib</code> 复制成 <code>llc_lib_route</code></td><td>已经 routed 的库再复制成 <code>llc_lib_incr</code> / <code>llc_lib_tsram_incr</code></td></tr>
+        <tr><td>时钟树 / 时钟金属</td><td>要做 <code>route_clock</code></td><td>原样留下</td></tr>
+        <tr><td>hold delay</td><td>要做 <code>final_opto</code>（Buf/Inv 1.8 万 → 3.3 万）</td><td>原样留下</td></tr>
+        <tr><td>信号线</td><td>从几乎没布 → 105 365 网详细布完</td><td>已有金属；只重布违例相关的网</td></tr>
+        <tr><td>目标</td><td>先有能抽 SPEF 的完整布线</td><td>把 ALU→<code>cmd_reg_beat_data</code> 从 2.33 ns 收到 ≤2.22</td></tr>
+        <tr><td>PT</td><td>第一次布完后再跑</td><td>增量结束后重新 <code>write_parasitics</code> + 再跑 PT</td></tr>
+      </tbody>
+    </table>
+    <div class="note"><code>bash syn/scripts/run_route.sh</code> <strong>不能再跑一遍</strong>。它开头 <code>rm -rf llc_lib_route</code> 再从 CTS 拷贝，会把时钟金属、hold delay、信号线全部丢掉，setup 会再经历一次「无金属 → 真线 −0.11」。增量必须另开入口，另拷一份库，保留 03 快照好对照。</div>
+
+    <h3>为什么要「写脚本」而不是 GUI 里点一次</h3>
+    <p>和 CTS / 第一次布线同一套习惯：Tcl 里逐步 <code>puts</code>、快照 qor、失败 <code>catch</code>，bash 负责拷库、去 lock、tee 日志。这样以后能回答「这一刀改了什么、数字从哪来」。GUI 随手 <code>route_opt</code> 也能动版图，但对不上报告、也容易写进正在看的那份库。</p>
+    <p>入口已经按这个写好：</p>
+    <div class="budget">宏版（本次实跑）：  bash syn/scripts/run_tsram_incr_route.sh
+  cp -a llc_lib_tsram_route → llc_lib_tsram_incr   ← 不删 19 那份，GUI 可继续看
+  去掉 lock，icc2_shell -f run_tsram_incr_route.tcl
+  写出 llc_top.incr.v / incr.spef，再 bash syn/scripts/run_tsram_incr_pt.sh
+
+黑盒：  bash syn/scripts/run_incr_route.sh
+  cp -a llc_lib_route → llc_lib_incr
+</div>
+    <p>ICC2 GUI 可以继续开着 <code>llc_lib</code> 或 <code>llc_lib_route</code>；增量只碰复本。</p>
+
+    <h3>这一刀能修什么、不能修什么</h3>
+    <table>
+      <thead><tr><th>现象</th><th>增量 route_opt</th><th>原因</th></tr></thead>
+      <tbody>
+        <tr><td>TT setup −0.11 / 283 条（同一 ALU 锥）</td><td>值得做。size-up + 重布长线，大约几十 ps</td><td>缺口来自 03 真线电容。DC 零线载时这条已经 slack 0.00，<strong>不保证清零</strong></td></tr>
+        <tr><td>FF hold −0.01 / 大量 0.00</td><td>不要为它再插 delay</td><td>0.10 uncertainty 占大头；再插会把 setup 打回去</td></tr>
+        <tr><td>max_transition ~9k</td><td>可能顺带改善（抬驱动）</td><td>根因是 SDC 0.08 偏紧，不是 ALU 锥</td></tr>
+        <tr><td>74 级组合逻辑本身</td><td>P&amp;R 收不掉结构延迟</td><td>仍差 &gt;50 ps 就要 RTL 把 <code>alu_new</code> 寄存一拍，见 <a href="15_pt.html#fix">15 怎么修</a></td></tr>
+      </tbody>
+    </table>
+    <p>PT 始终在 ICC2 <em>之后</em>：增量改的是版图和 SPEF，PT 再读一遍给出新 WNS 和新 SDF。不要在 <code>pt_shell</code> 里 <code>insert_buffer</code>，门级仿真会和版图对不上。</p>
+    <div class="ok">记住三条：第一次 <code>route_opt</code> 是为了「布完」；增量 <code>route_opt</code> 是为了「在已有金属上收 setup」；<code>run_route.sh</code> 会毁掉 routed 块，所以必须另写入口、另拷库。</div>
+
+    <h2 id="limit">这次仍不是签核</h2>
+    <ul>
+      <li>无 PG mesh、fill、antenna、SS 角、真 SRAM。</li>
+      <li>RC 是 ICC2 抽取 + TLU+，不是 StarRC 签核。</li>
+      <li>SDF 走 PrimeTime：<a href="15_pt.html">15 PrimeTime</a> 读 SPEF 后 <code>write_sdf</code>。DC 那份互连是 0。</li>
+      <li>本机 ICC2 无 <code>report_route_drc</code>。日志末 3157 DRC（短路 1604）、1 开路；SMOKE 允许少量，但不能当签核清零。</li>
+      <li>setup −0.11 是真线电容，不是 CTS 回退。增量入口见上；宏版实跑 <a href="21_incr_route_tsram.html">21</a>。不要重跑 <code>run_route.sh</code> / CTS。</li>
+    </ul>
+    <div class="ok">四份快照的 hold 线：<code>01</code> 几乎不变（−0.14），<code>02</code> 收到 −0.01，<code>03</code> 维持 −0.01。hold 修在 final_opto，依据成立。</div>
+    <div class="pager" id="pager"></div>
+  </main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

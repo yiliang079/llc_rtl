@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>17 Place（SRAM 宏版）· LLC RTL</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">LLC RTL</div>
+    <h1>Last Level Cache</h1>
+    <div class="tag">AXI5 · PIPT · Sectored</div>
+    <nav id="nav"></nav>
+  </aside>
+  <main>
+    <div class="crumb">文档 / 综合 · TSMC SRAM 宏版</div>
+    <h1 class="page">17 Place（SRAM 宏版）</h1>
+    <p class="lead">在 <a href="16_sram_macro.html">16</a> 的网表上做 floorplan + <code>place_opt</code>。时钟树还没长。快照 <code>syn/tsram/icc/reports/00_place_*.rpt</code>。不碰黑盒版 <code>llc_lib</code>（库还在）。</p>
+    <div class="jump">
+      <a href="#dash">看板</a>
+      <a href="#chg">相对黑盒 place 改了什么</a>
+      <a href="#run">怎么跑</a>
+      <a href="#dbg">问题与 debug</a>
+    </div>
+    <h2 id="dash">本次看板 · 2026-09-21 19:43</h2>
+    <p style="color:var(--muted);font-size:13px;margin:0 0 8px">ICC2 U-2022.12-SP5 · <code>llc_lib_tsram</code> · util 0.50 · 核约 470 µm · 16 颗固定宏</p>
+    <div class="verdict" id="verdict">
+      <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="12" fill="none" stroke="#1f4d3a" stroke-width="2"/><path d="M8 14.5l4 4 8-9" fill="none" stroke="#1f4d3a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div>
+        <strong>16 颗宏按 2 行×8 列钉在左下，place_opt 收完</strong>
+        <span>宏面积 43 480 µm²（手册 16×2717）。clk 组 setup +0.06；default 组 −0.00 是打到宏脚的路径（没有 Liberty 弧，终点显示 unknown）。hold −0.11，留给 final_opto。</span>
+      </div>
+    </div>
+    <div class="kpi-grid" id="kpis">
+      <div class="kpi pass"><div class="kpi-body"><div class="num">clk +0.06</div><div class="lab">setup · 0 条 · 1.83 ns / 46 级</div></div></div>
+      <div class="kpi warn"><div class="kpi-body"><div class="num">hold −0.11</div><div class="lab">FF · 17 644 条</div></div></div>
+      <div class="kpi pass"><div class="kpi-body"><div class="num">16 宏</div><div class="lab">2×8 · pitch 29.12×94.50 µm</div></div></div>
+      <div class="kpi mute"><div class="kpi-body"><div class="num">116 386 µm²</div><div class="lab">stdcell+宏 · 叶 88 707</div></div></div>
+    </div>
+    <table>
+      <thead><tr><th></th><th>黑盒 place（13 里）</th><th>本版 00_place</th></tr></thead>
+      <tbody>
+        <tr><td>CORE_UTIL</td><td>0.70</td><td>0.50（宏大约 10×）</td></tr>
+        <tr><td>clk 底边 offset</td><td>160 µm</td><td>280 µm</td></tr>
+        <tr><td>宏</td><td>2 颗假 LEF 50.4×42</td><td>16 颗真 28.845×94.210</td></tr>
+        <tr><td>Macro area</td><td>4 234</td><td>43 480</td></tr>
+        <tr><td>库名</td><td><code>llc_lib</code></td><td><code>llc_lib_tsram</code></td></tr>
+      </tbody>
+    </table>
+    <h2 id="chg">相对黑盒 place 改了什么</h2>
+    <ul>
+      <li>ref_lib：7T stdcell NDM + SRAM 物理 NDM，去掉 <code>sram_bb.lef</code>。</li>
+      <li>16 颗宏 foreach 摆 2 行×8 列，<code>set_fixed_objects</code>。</li>
+      <li>log 里 <code>DB units per micron : 10000</code>，核 (4.0, 4.0)→(470.6, 470.2) µm。</li>
+    </ul>
+    <h2 id="run">怎么跑</h2>
+    <pre><code>source setup.sh
+bash syn/scripts/run_tsram_cts.sh</code></pre>
+    <p>place 在同一会话里，先写 00_place_* 再 <code>build_clock</code>。日志 <code>syn/tsram/logs/cts.log</code>。</p>
+    <h2 id="dbg">问题与 debug</h2>
+    <table>
+      <thead><tr><th>现象</th><th>原因</th><th>处理</th></tr></thead>
+      <tbody>
+        <tr><td><code>-pin_spacing 0.20</code> 不是 integer</td><td>本机 ICC2 这条命令要整数（黑盒版同样 WARN）</td><td><code>place_pins -self</code> 仍成功；clk bbox 有对象</td></tr>
+        <tr><td>CCD-002 跳过 16 个对象</td><td>宏 CLK 还不在平衡树里（place 阶段没树）</td><td>正常；CTS 再长树</td></tr>
+        <tr><td>setup 终点 <code>…/u_m (unknown)</code></td><td>物理 NDM 没有 timing 视图</td><td>路径进 default 组；clk 组本身 MET</td></tr>
+        <tr><td>脚本 CRLF</td><td><code>pipefail\r</code></td><td>跑前 <code>sed -i 's/\\r$//'</code></td></tr>
+      </tbody>
+    </table>
+    <p>16 颗都 <code>move_objects</code> 成功，从 <code>g_s_0__u_m (0,0)</code> 到 <code>g_way_1 … g_s_7__u_m (7,1)</code>。没有重叠报错。</p>
+    <div class="pager" id="pager"></div>
+  </main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

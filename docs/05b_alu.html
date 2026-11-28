@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>05b ALU 电路与关键路径 · LLC RTL</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">LLC RTL</div>
+    <h1>Last Level Cache</h1>
+    <div class="tag">AXI5 · PIPT · Sectored</div>
+    <nav id="nav"></nav>
+  </aside>
+  <main>
+    <div class="crumb">文档 / 设计</div>
+    <h1 class="page">05b ALU 电路与关键路径</h1>
+    <p class="lead">每个 bank 里有一颗纯组合原子 ALU。编码见 <a href="05_protocol_atomics.html">05</a>；本页讲它长什么样、门级怎么走、为什么 DC 关键路径是约 79 个点 / 76 级门。</p>
+
+    <h2 id="where">1. 放在哪</h2>
+    <p>ALU 不在 slave、不在 ROB。它挂在 <code>llc_bank</code> 里，吃已经锁存的旧拍和操作数，一拍算出新拍。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 980 280" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="ALU 在 bank 里的位置">
+        <rect width="980" height="280" fill="#fffcf6"/>
+        <defs>
+          <marker id="a1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#1c1915"/></marker>
+        </defs>
+        <rect x="20" y="36" width="150" height="72" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="95" y="66" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">cur 寄存器</text>
+        <text x="95" y="88" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">addr wdata atop</text>
+        <rect x="20" y="140" width="150" height="72" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="95" y="170" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">beat_old</text>
+        <text x="95" y="192" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">SRAM / fill</text>
+        <rect x="240" y="70" width="260" height="120" rx="10" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="370" y="118" text-anchor="middle" font-size="15" font-weight="700" font-family="Segoe UI, sans-serif">llc_atomic_alu</text>
+        <text x="370" y="142" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">纯组合 · 无时钟</text>
+        <rect x="580" y="36" width="170" height="72" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="665" y="66" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">da_din</text>
+        <text x="665" y="88" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">S_ALU 写回 SRAM</text>
+        <rect x="580" y="140" width="170" height="72" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="665" y="170" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">mem_cmd.beat_data</text>
+        <text x="665" y="192" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">WT / IMM 单拍写 DDR</text>
+        <rect x="790" y="140" width="170" height="72" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="875" y="170" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">cmd_reg</text>
+        <text x="875" y="192" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">axi_master 捕获</text>
+        <line x1="170" y1="72" x2="236" y2="110" stroke="#1c1915" stroke-width="1.3" marker-end="url(#a1)"/>
+        <line x1="170" y1="176" x2="236" y2="150" stroke="#1c1915" stroke-width="1.3" marker-end="url(#a1)"/>
+        <line x1="500" y1="100" x2="576" y2="72" stroke="#1f4d3a" stroke-width="1.3" marker-end="url(#a1)"/>
+        <line x1="500" y1="160" x2="576" y2="176" stroke="#b5471a" stroke-width="1.3" marker-end="url(#a1)"/>
+        <line x1="750" y1="176" x2="786" y2="176" stroke="#1c1915" stroke-width="1.3" marker-end="url(#a1)"/>
+        <text x="20" y="248" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">命中原子：S_RD_WAIT 把 da_dout 锁进 beat_old，下一拍 S_ALU 用 alu_new 写 SRAM。WT/IMM 同一颗 alu_new 还要组合送到 master。</text>
+        <text x="20" y="268" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">DC 最差路径走下面这条红线：addr 位 → ALU → mem_cmd → cmd_reg，不是写 SRAM 那条绿线。</text>
+      </svg>
+      <p class="cap">ALU 本身没有触发器。起点是 bank 里已锁存的 <code>cur.addr</code> / <code>beat_old</code> / <code>cur.wdata</code>。</p>
+    </div>
+
+    <h2 id="arch">2. 模块架构</h2>
+    <p><code>llc_atomic_alu</code> 先按地址抽出 32b / 64b 通道，三路并行算，最后按 <code>fp_en</code> / ATOP 写回那一个 lane，其余 256b 原样。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 980 420" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="llc_atomic_alu 架构">
+        <rect width="980" height="420" fill="#fffcf6"/>
+        <defs>
+          <marker id="a2" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#1c1915"/></marker>
+        </defs>
+        <rect x="20" y="28" width="200" height="88" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="120" y="58" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">256b mem_data</text>
+        <text x="120" y="80" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">beat_old</text>
+        <text x="120" y="100" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">8×32b / 4×64b</text>
+        <rect x="20" y="136" width="200" height="88" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="120" y="166" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">256b op_data</text>
+        <text x="120" y="188" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">cur.wdata</text>
+        <text x="120" y="208" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">CAS: {swap, cmp}</text>
+        <rect x="20" y="244" width="200" height="72" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="120" y="274" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">addr[4:2]</text>
+        <text x="120" y="296" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">选哪一条 lane</text>
+        <rect x="260" y="100" width="150" height="80" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="335" y="134" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">lane MUX</text>
+        <text x="335" y="156" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">m32 o32 m64 o64</text>
+        <rect x="460" y="20" width="200" height="88" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="560" y="50" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">int 32/64</text>
+        <text x="560" y="72" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">ADD CLR EOR SET</text>
+        <text x="560" y="90" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">SMAX SMIN UMAX UMIN</text>
+        <rect x="460" y="124" width="200" height="72" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="560" y="154" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">SWAP / CAS</text>
+        <text x="560" y="176" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">比较相等再换</text>
+        <rect x="460" y="212" width="200" height="88" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="560" y="246" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">llc_fp32_alu</text>
+        <text x="560" y="268" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">FADD FMIN FMAX</text>
+        <text x="560" y="286" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">永远例化，fp_en 才选用</text>
+        <rect x="720" y="100" width="240" height="120" rx="10" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="840" y="146" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">写回 MUX</text>
+        <text x="840" y="170" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">fp_en → SWAP → CAS</text>
+        <text x="840" y="190" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">→ LOAD/STORE 算术</text>
+        <rect x="720" y="248" width="240" height="68" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="840" y="278" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">new_data[255:0]</text>
+        <text x="840" y="298" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">只改被选中的 lane</text>
+        <line x1="220" y1="72" x2="256" y2="130" stroke="#1c1915" stroke-width="1.2" marker-end="url(#a2)"/>
+        <line x1="220" y1="180" x2="256" y2="150" stroke="#1c1915" stroke-width="1.2" marker-end="url(#a2)"/>
+        <line x1="220" y1="280" x2="256" y2="160" stroke="#1c1915" stroke-width="1.2" marker-end="url(#a2)"/>
+        <line x1="410" y1="130" x2="456" y2="64" stroke="#1c1915" stroke-width="1.2" marker-end="url(#a2)"/>
+        <line x1="410" y1="140" x2="456" y2="160" stroke="#1c1915" stroke-width="1.2" marker-end="url(#a2)"/>
+        <line x1="410" y1="150" x2="456" y2="256" stroke="#1c1915" stroke-width="1.2" marker-end="url(#a2)"/>
+        <line x1="660" y1="64" x2="716" y2="140" stroke="#1c1915" stroke-width="1.2" marker-end="url(#a2)"/>
+        <line x1="660" y1="160" x2="716" y2="155" stroke="#1c1915" stroke-width="1.2" marker-end="url(#a2)"/>
+        <line x1="660" y1="256" x2="716" y2="175" stroke="#1c1915" stroke-width="1.2" marker-end="url(#a2)"/>
+        <line x1="840" y1="220" x2="840" y2="244" stroke="#1c1915" stroke-width="1.2" marker-end="url(#a2)"/>
+        <text x="20" y="350" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">word_off = addr[4:2]（8 条 32b）；dword_off = addr[4:3]（4 条 64b）。AxSIZE≤2 走 32b，否则 64b。</text>
+        <text x="20" y="372" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">三路同时算：整数算术、CAS、FP32。写回优先级 fp_en &gt; SWAP &gt; CAS &gt; ATOP LOAD/STORE。old_data 默认整拍原值，供 R 通道回旧值。</text>
+        <text x="20" y="394" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">FP32 例化不看 fp_en，综合不会自动删。关键路径却没走它，见第 5 节。</text>
+      </svg>
+      <p class="cap">对应 <code>rtl/llc_atomic_alu.sv</code>。通道抽取是可变索引切片，综合成按 <code>addr[4:2]</code> 的 256→32/64 MUX。</p>
+    </div>
+
+    <h2 id="int">3. 整数通路电路</h2>
+    <p>32b 和 64b 各做一遍同样的操作，最后按 SIZE 选。ADD 是进位链；比较类是幅值比较再二选一。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 980 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="64 位整数 ALU 电路">
+        <rect width="980" height="300" fill="#fffcf6"/>
+        <defs>
+          <marker id="a3" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#1c1915"/></marker>
+        </defs>
+        <rect x="20" y="40" width="110" height="56" rx="6" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="75" y="74" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">m64</text>
+        <rect x="20" y="120" width="110" height="56" rx="6" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="75" y="154" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">o64</text>
+        <rect x="160" y="20" width="130" height="200" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="225" y="50" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">opc[2:0]</text>
+        <text x="225" y="78" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">ADD  +</text>
+        <text x="225" y="98" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">CLR  &amp;~</text>
+        <text x="225" y="118" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">EOR  ^</text>
+        <text x="225" y="138" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">SET  |</text>
+        <text x="225" y="158" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">SMAX &gt;</text>
+        <text x="225" y="178" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">UMIN &lt;</text>
+        <text x="225" y="200" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">并行算出 r64</text>
+        <rect x="330" y="70" width="200" height="100" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="430" y="108" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">64b 进位链</text>
+        <text x="430" y="132" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">ADD / 有符号比较</text>
+        <text x="430" y="152" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">门级最长的一段</text>
+        <g font-family="Consolas, monospace" font-size="11" fill="#5c564c">
+          <rect x="560" y="36" width="52" height="36" rx="4" fill="#efe8d8" stroke="#6a5a3a"/>
+          <text x="586" y="58" text-anchor="middle">FA0</text>
+          <rect x="622" y="36" width="52" height="36" rx="4" fill="#efe8d8" stroke="#6a5a3a"/>
+          <text x="648" y="58" text-anchor="middle">FA1</text>
+          <rect x="684" y="36" width="52" height="36" rx="4" fill="#efe8d8" stroke="#6a5a3a"/>
+          <text x="710" y="58" text-anchor="middle">…</text>
+          <rect x="746" y="36" width="52" height="36" rx="4" fill="#f8e6dc" stroke="#b5471a"/>
+          <text x="772" y="58" text-anchor="middle">FA63</text>
+        </g>
+        <line x1="612" y1="54" x2="620" y2="54" stroke="#b5471a" stroke-width="1.4"/>
+        <line x1="674" y1="54" x2="682" y2="54" stroke="#b5471a" stroke-width="1.4"/>
+        <line x1="736" y1="54" x2="744" y2="54" stroke="#b5471a" stroke-width="1.4"/>
+        <text x="690" y="92" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">进位从低位传到 bit62（new_data[62]）</text>
+        <rect x="560" y="120" width="238" height="56" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="679" y="154" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">r64 → 写回选中的 64b 槽</text>
+        <line x1="130" y1="68" x2="156" y2="90" stroke="#1c1915" stroke-width="1.2" marker-end="url(#a3)"/>
+        <line x1="130" y1="148" x2="156" y2="130" stroke="#1c1915" stroke-width="1.2" marker-end="url(#a3)"/>
+        <line x1="290" y1="120" x2="326" y2="120" stroke="#b5471a" stroke-width="1.4" marker-end="url(#a3)"/>
+        <line x1="530" y1="120" x2="556" y2="54" stroke="#b5471a" stroke-width="1.3" marker-end="url(#a3)"/>
+        <line x1="530" y1="130" x2="556" y2="148" stroke="#1f4d3a" stroke-width="1.2" marker-end="url(#a3)"/>
+        <text x="20" y="250" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">逻辑运算 CLR/EOR/SET 是按位的，几级门就结束。ADD 和 64b 有符号比较要把进位/借位串到 MSB，所以它们决定最差延迟。</text>
+        <text x="20" y="272" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">CAS：32b 用 o64[31:0] 比、[63:32] 换；64b CAS 本版本不完整（见 05）。SWAP 不经算术，只换 lane。</text>
+      </svg>
+      <p class="cap">网表里这段被拆成「一长串 AOI21/OAI21 + 11 个 FA1D1」，就是 64b 进位，不是 FP 对阶。</p>
+    </div>
+
+    <h2 id="fp">4. FP32 通路电路</h2>
+    <p><code>llc_fp32_alu</code> 只吃 32b。FMIN/FMAX 是分类 + 幅值比较；FADD 是完整的单精度加：对阶、加减、前导零、规格化、就近偶数舍入。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 980 360" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="FP32 FADD 组合级">
+        <rect width="980" height="360" fill="#fffcf6"/>
+        <defs>
+          <marker id="a4" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#1c1915"/></marker>
+        </defs>
+        <rect x="16" y="28" width="120" height="64" rx="7" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="76" y="54" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">拆字段</text>
+        <text x="76" y="74" text-anchor="middle" font-size="10" fill="#5c564c" font-family="Consolas, monospace">S E[7:0] M[22:0]</text>
+        <rect x="156" y="28" width="120" height="64" rx="7" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="216" y="54" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">分类</text>
+        <text x="216" y="74" text-anchor="middle" font-size="10" fill="#5c564c" font-family="Segoe UI, sans-serif">NaN / Inf / 0</text>
+        <rect x="296" y="28" width="130" height="64" rx="7" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="361" y="54" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">对阶</text>
+        <text x="361" y="74" text-anchor="middle" font-size="10" fill="#5c564c" font-family="Consolas, monospace">ediff + &gt;&gt;</text>
+        <rect x="446" y="28" width="130" height="64" rx="7" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="511" y="54" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">28b 加/减</text>
+        <text x="511" y="74" text-anchor="middle" font-size="10" fill="#5c564c" font-family="Consolas, monospace">xa ± xb_shift</text>
+        <rect x="596" y="28" width="110" height="64" rx="7" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="651" y="54" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">数前导零</text>
+        <text x="651" y="74" text-anchor="middle" font-size="10" fill="#5c564c" font-family="Consolas, monospace">nlz 0..27</text>
+        <rect x="726" y="28" width="110" height="64" rx="7" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="781" y="54" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">规格化</text>
+        <text x="781" y="74" text-anchor="middle" font-size="10" fill="#5c564c" font-family="Segoe UI, sans-serif">左移 / 右移 1</text>
+        <rect x="856" y="28" width="108" height="64" rx="7" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="910" y="54" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">RNE</text>
+        <text x="910" y="74" text-anchor="middle" font-size="10" fill="#5c564c" font-family="Segoe UI, sans-serif">G R S + 进位</text>
+        <line x1="136" y1="60" x2="152" y2="60" stroke="#1c1915" stroke-width="1.2" marker-end="url(#a4)"/>
+        <line x1="276" y1="60" x2="292" y2="60" stroke="#1c1915" stroke-width="1.2" marker-end="url(#a4)"/>
+        <line x1="426" y1="60" x2="442" y2="60" stroke="#1c1915" stroke-width="1.2" marker-end="url(#a4)"/>
+        <line x1="576" y1="60" x2="592" y2="60" stroke="#1c1915" stroke-width="1.2" marker-end="url(#a4)"/>
+        <line x1="706" y1="60" x2="722" y2="60" stroke="#1c1915" stroke-width="1.2" marker-end="url(#a4)"/>
+        <line x1="836" y1="60" x2="852" y2="60" stroke="#1c1915" stroke-width="1.2" marker-end="url(#a4)"/>
+        <rect x="16" y="120" width="300" height="100" rx="8" fill="#faf6ee" stroke="#ddd4c4"/>
+        <text x="28" y="144" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">对阶电路</text>
+        <text x="28" y="166" font-size="11" fill="#5c564c" font-family="Consolas, monospace">swap = |a| &lt; |b|</text>
+        <text x="28" y="184" font-size="11" fill="#5c564c" font-family="Consolas, monospace">ediff = |ae − be|</text>
+        <text x="28" y="202" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">小的尾数右移，丢掉的位或进 sticky</text>
+        <rect x="336" y="120" width="300" height="100" rx="8" fill="#faf6ee" stroke="#ddd4c4"/>
+        <text x="348" y="144" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">加减 + LZC</text>
+        <text x="348" y="166" font-size="11" fill="#5c564c" font-family="Consolas, monospace">ma = {hidden, frac, 000}</text>
+        <text x="348" y="184" font-size="11" fill="#5c564c" font-family="Consolas, monospace">xsum[27:0]，bit27 是进位</text>
+        <text x="348" y="202" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">nlz 是 28 路优先级编码器</text>
+        <rect x="656" y="120" width="308" height="100" rx="8" fill="#faf6ee" stroke="#ddd4c4"/>
+        <text x="668" y="144" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">舍入</text>
+        <text x="668" y="166" font-size="11" fill="#5c564c" font-family="Consolas, monospace">inc = G &amp; (R | S | lsb)</text>
+        <text x="668" y="184" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">加 1 后再看是否溢出到 Inf</text>
+        <text x="668" y="202" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">特殊值旁路：NaN / Inf / 0 不走这条</text>
+        <rect x="16" y="240" width="460" height="72" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="246" y="270" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">FMIN / FMAX</text>
+        <text x="246" y="292" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">NaN 传播另一操作数；两 NaN → 0x7FC00000；否则按符号+幅值比</text>
+        <rect x="496" y="240" width="468" height="72" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="730" y="270" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">输出 MUX</text>
+        <text x="730" y="292" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Consolas, monospace">op：00 yadd · 01 ymin · 10 ymax</text>
+        <text x="16" y="338" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">整条 FADD 也是组合，级数不少（8b 指数减、最多 27b 移位、28b 加减、LZC、再加 1）。但它是 32b，比 64b 整数 ADD 短一截。</text>
+      </svg>
+      <p class="cap">RTL 在 <code>llc_fp32_alu.sv</code>。IEEE-754 单精度，round-to-nearest-even；minNum/maxNum。</p>
+    </div>
+
+    <h2 id="crit">5. 79 级组合路径：门级拆解</h2>
+    <p>来源：<code>syn/reports/timing.rpt</code>（SRAM 黑盒）和 <code>syn/tsram/reports/timing.rpt</code>（1P SRAM 宏）。两次 DC 都是 TT 0.9V 25C、ZeroWireload、周期 2.00 ns。</p>
+    <table>
+      <thead><tr><th></th><th>黑盒 SRAM</th><th>TSRAM 宏</th></tr></thead>
+      <tbody>
+        <tr><td>起点</td><td><code>cur_reg_addr[3]</code></td><td><code>cur_reg_addr[4]</code></td></tr>
+        <tr><td>终点</td><td><code>u_mst/cmd_reg.beat_data[62]</code></td><td>同左</td></tr>
+        <tr><td>到达</td><td>1.89 ns</td><td>1.89 ns</td></tr>
+        <tr><td>组合门</td><td>76 级</td><td>76 级</td></tr>
+        <tr><td>路径点</td><td colspan="2">启动 FF 的 Q + 层次口 + 76 级门 + 捕获 D ≈ <strong>79</strong></td></tr>
+        <tr><td>slack</td><td>0.00（MET）</td><td>0.00（MET）</td></tr>
+      </tbody>
+    </table>
+    <p><strong>不是 FP32。</strong>起点是 lane 选择位 <code>addr[3]</code> / <code>addr[4]</code>，终点是 <code>new_data[62]</code>（第一槽 64b 的 bit62），再经 bank 的 <code>mem_cmd.beat_data</code> 进 master。这是「抽 64b → 整数 ADD 进位 → 写回 bit62 → WT/IMM 发 DDR」。</p>
+
+    <h3>电路上这 76 级门怎么排</h3>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 980 340" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="76 级门按功能分段">
+        <rect width="980" height="340" fill="#fffcf6"/>
+        <text x="20" y="28" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">TSRAM 路径（addr[4] → beat_data[62]）。宽按门数，高只是示意。</text>
+        <rect x="20" y="48" width="90" height="64" rx="6" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="65" y="74" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">lane MUX</text>
+        <text x="65" y="94" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">7 级</text>
+        <rect x="118" y="48" width="430" height="64" rx="6" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="333" y="74" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">64b 进位前缀 · AOI21 / OAI21 涟波</text>
+        <text x="333" y="94" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">52 级 · 0.22 → 1.23 ns</text>
+        <rect x="556" y="48" width="200" height="64" rx="6" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="656" y="74" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">全加器尾巴</text>
+        <text x="656" y="94" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">11× FA1D1 · → 1.74</text>
+        <rect x="764" y="48" width="90" height="64" rx="6" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="809" y="74" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">写回</text>
+        <text x="809" y="94" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">4 级</text>
+        <rect x="862" y="48" width="98" height="64" rx="6" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="911" y="74" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">出 bank</text>
+        <text x="911" y="94" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">MUX+CKMUX</text>
+        <text x="20" y="140" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">累计时间（TT ZeroWireload，单位 ns）</text>
+        <rect x="20" y="156" width="940" height="28" rx="4" fill="#efe8d8" stroke="#ddd4c4"/>
+        <rect x="20" y="156" width="55" height="28" rx="4" fill="#cbb892"/>
+        <rect x="75" y="156" width="500" height="28" fill="#e8a070"/>
+        <rect x="575" y="156" width="255" height="28" fill="#d46a3a"/>
+        <rect x="830" y="156" width="55" height="28" fill="#8aa3c4"/>
+        <rect x="885" y="156" width="75" height="28" rx="4" fill="#6a9b7a"/>
+        <text x="48" y="175" text-anchor="middle" font-size="10" fill="#1c1915" font-family="Consolas, monospace">0.22</text>
+        <text x="330" y="175" text-anchor="middle" font-size="10" fill="#1c1915" font-family="Consolas, monospace">1.23</text>
+        <text x="700" y="175" text-anchor="middle" font-size="10" fill="#fff" font-family="Consolas, monospace">1.74</text>
+        <text x="858" y="175" text-anchor="middle" font-size="10" fill="#1c1915" font-family="Consolas, monospace">1.83</text>
+        <text x="922" y="175" text-anchor="middle" font-size="10" fill="#fff" font-family="Consolas, monospace">1.89</text>
+        <text x="20" y="210" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">为什么从 addr 位出发：改变 addr[4:3] 就换一条 64b 操作数。MUX 输出是加法器的 A/B，进位链每一级都等它。</text>
+        <text x="20" y="232" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">为什么落到 bit62：第一槽 r64[62] 靠近 MSB，要等几乎整条进位。低位 ADD 会短很多，STA 不会报它们。</text>
+        <text x="20" y="254" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">mem_arb 是直通（incr = 0）。最后 60 ps 是 bank 里「atomic ? alu_new : wdata」和 master 的 CKMUX2 捕获。</text>
+        <text x="20" y="288" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">网表片段（TSRAM，节选）：addr[4] → NR2/INV/AOI22（抽 lane）→ 五十多级 AOI21/OAI21 → FA1D1×11 → AO222/OAI211（写回）→ new_data[62] → MOAI22 → CKMUX2 → cmd_reg。</text>
+        <text x="20" y="310" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">完整列表在 <code>syn/tsram/reports/timing.rpt</code> 第一条路径。</text>
+      </svg>
+      <p class="cap">76 级是组合单元数。把启动 Q、ALU 端口、捕获 D 算进去，路径点大约 79，和「79 级组合路径」是同一条。</p>
+    </div>
+
+    <h3>一拍预算</h3>
+    <pre><code>周期 2.00 − uncertainty 0.10 − 库 setup 0.01 = 要求到达 1.89 ns
+实际到达 1.89 ns   （ALU 内 1.83 + 出 bank 0.06）
+slack    0.00 ns</code></pre>
+    <p>TT + 理想线载刚好踩线。SS 0.81V 125C 或带真实 RC 之后，这条会先负。看板数字见 <a href="09_synthesis.html#ns">09 DC</a>。</p>
+
+    <h3>为什么不是大家以为的 FP32</h3>
+    <table>
+      <thead><tr><th></th><th>64b 整数 ADD</th><th>FP32 FADD</th></tr></thead>
+      <tbody>
+        <tr><td>数据宽度</td><td>64 位进位</td><td>28 位尾数加减 + 8 位指数</td></tr>
+        <tr><td>前面还有</td><td>256→64 lane MUX（addr 在选择端）</td><td>已经是抽出的 32b，MUX 在 ALU 外</td></tr>
+        <tr><td>后面还去</td><td>WT/IMM 组合进 <code>cmd_reg</code></td><td>同样可以，但 STA 没选中</td></tr>
+        <tr><td>DC 最差</td><td>是，1.89 ns</td><td>较短，没进 report 前几条</td></tr>
+      </tbody>
+    </table>
+    <p>FP32 仍然占面积：它无条件例化。只是<strong>这条最差延迟</strong>被 64b 整数 ADD 拿走了。</p>
+
+    <h2 id="fix">6. 以后若要收这条路径</h2>
+    <ul>
+      <li>把 ALU 结果寄一拍：<code>S_ALU</code> 只写 SRAM，WT/IMM 的 <code>beat_data</code> 用寄存后的值。周期多一拍，进位链不再和 master 捕获叠在同一拍。</li>
+      <li>64b ADD/比较用超前进位，或限制正式路径为 32b（和 32b CAS 已经是正式路径一致）。</li>
+      <li>lane MUX 与算术之间插寄存器：addr 译码先行，加法器吃稳定的 m64/o64。</li>
+      <li>不要指望 CTS/布线「修」76 级逻辑——线载只会更差。后端修的是 hold 和时钟树，见 <a href="13_cts.html">13</a>。</li>
+    </ul>
+    <div class="note">本页只解释现网表。没有改 RTL，也没有重跑 DC。</div>
+    <div class="pager" id="pager"></div>
+  </main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

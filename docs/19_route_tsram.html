@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>19 布线（SRAM 宏版）· LLC RTL</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">LLC RTL</div>
+    <h1>Last Level Cache</h1>
+    <div class="tag">AXI5 · PIPT · Sectored</div>
+    <nav id="nav"></nav>
+  </aside>
+  <main>
+    <div class="crumb">文档 / 综合 · TSMC SRAM 宏版</div>
+    <h1 class="page">19 布线（SRAM 宏版）</h1>
+    <p class="lead">从 <code>llc_lib_tsram</code> 拷到 <code>llc_lib_tsram_route</code>，再 <code>route_clock</code> → <code>final_opto</code> → <code>route_opt</code>。黑盒 <code>llc_lib_route</code> 没动。墙钟约 22 分钟。</p>
+    <div class="jump">
+      <a href="#dash">看板</a>
+      <a href="#snap">四张快照</a>
+      <a href="#chg">变更</a>
+      <a href="#run">怎么跑</a>
+      <a href="#dbg">问题与 debug</a>
+    </div>
+    <h2 id="dash">本次看板 · 2026-09-21 20:11</h2>
+    <p style="color:var(--muted);font-size:13px;margin:0 0 8px">ICC2 U-2022.12-SP5 · 报告 <code>syn/tsram/icc/reports/route/</code> · SPEF typical + rcbest</p>
+    <div class="verdict" style="background:#fffbeb;border-color:#e0c86a" id="verdict">
+      <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M14 4l12 20H2L14 4z" fill="#6a5200"/><path d="M14 12v6" stroke="#fff4c8" stroke-width="2.2" stroke-linecap="round"/><circle cx="14" cy="21.2" r="1.2" fill="#fff4c8"/></svg>
+      <div>
+        <strong>时钟 0 DRC · 信号还剩 2866 DRC · hold 收到 −0.01</strong>
+        <span>clk 组 setup −0.02 / 6 条。default −0.09 / 512 条仍是打到宏 D 脚（unknown）。
+        0 open nets。SPEF 已写。shorts 1963 是宏针脚周围 M1–M4 和 7T 轨道打架的典型症状。</span>
+      </div>
+    </div>
+    <div class="kpi-grid" id="kpis">
+      <div class="kpi warn"><div class="kpi-body"><div class="num">clk −0.02</div><div class="lab">setup after route_opt · 6 条</div></div></div>
+      <div class="kpi warn"><div class="kpi-body"><div class="num">hold −0.01</div><div class="lab">114 条 · 基本是 uncertainty 0.10</div></div></div>
+      <div class="kpi warn"><div class="kpi-body"><div class="num">2866 DRC</div><div class="lab">0 open · shorts 1963（迭代中）</div></div></div>
+      <div class="kpi pass"><div class="kpi-body"><div class="num">SPEF</div><div class="lab">typical_25 + rcbest_25</div></div></div>
+    </div>
+    <h2 id="snap">四张快照</h2>
+    <table>
+      <thead><tr><th></th><th>00 pre</th><th>01 route_clock</th><th>02 final_opto</th><th>03 route_opt</th></tr></thead>
+      <tbody>
+        <tr><td>clk setup</td><td>0.00</td><td>0.00</td><td>+0.06</td><td>−0.02 / 6</td></tr>
+        <tr><td>default setup</td><td>−0.12 / 494</td><td>−0.12</td><td>−0.01</td><td>−0.09 / 512</td></tr>
+        <tr><td>hold</td><td>−0.08 / 17 738</td><td>−0.08</td><td>−0.01</td><td>−0.01 / 114</td></tr>
+        <tr><td>面积 µm²</td><td>118 032</td><td>118 032</td><td>123 404</td><td>123 088</td></tr>
+        <tr><td>宏</td><td>16</td><td>16</td><td>16</td><td>16</td></tr>
+      </tbody>
+    </table>
+    <p>final_opto 把 hold 从 −0.08 收到 −0.01，面积多了约 5 k（插 delay cell）。route_opt 真线之后 clk setup 略负，和黑盒 14 同一类。</p>
+    <h2 id="chg">变更</h2>
+    <ul>
+      <li>工作库复本 <code>llc_lib_tsram_route</code>，不覆盖 <code>llc_lib_route</code>。</li>
+      <li>报告/网表在 <code>syn/tsram/icc/</code>。</li>
+      <li>时钟仍走 M3–M6。时钟详细布线结束 DRC = 0。</li>
+    </ul>
+    <h2 id="run">怎么跑</h2>
+    <pre><code>bash syn/scripts/run_tsram_route.sh</code></pre>
+    <p>日志 <code>syn/tsram/logs/route.log</code>。</p>
+    <h2 id="dbg">问题与 debug</h2>
+    <table>
+      <thead><tr><th>现象</th><th>原因</th><th>处理</th></tr></thead>
+      <tbody>
+        <tr><td>时钟 DR 0 违例，信号 2866</td><td>16 颗宏 OBS/针脚占 M1–M4，和 7T 轨、信号绕线抢空间</td><td>没 open。要清 shorts 需要 PG 网格 + 宏周围 keepout，不是再跑一遍 <code>run_route.sh</code></td></tr>
+        <tr><td><code>report_route_drc</code> 不存在</td><td>本机 ICC2 命令名不同（黑盒也这样）</td><td>用 log 里 DRC-SUMMARY</td></tr>
+        <tr><td>DRC 分类（迭代中）</td><td>Short 1963 · Diff net spacing 1601 · Wide Metal Jog 1191</td><td>最终合并后 2866</td></tr>
+        <tr><td>default 512 条到宏</td><td>没有 Liberty setup 弧，终点 unknown / D[]</td><td>不是 ALU→cmd_reg；clk 组才是 FF 路径</td></tr>
+      </tbody>
+    </table>
+    <p>线长约 1.72 mm 总量级（1 721 145 µm）。<code>llc_lib</code> 仍在。增量收 setup 见 <a href="21_incr_route_tsram.html">21</a>，不重跑本页脚本。</p>
+    <div class="pager" id="pager"></div>
+  </main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

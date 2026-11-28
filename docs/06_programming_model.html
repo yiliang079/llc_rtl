@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>06 编程模型 · LLC RTL</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">LLC RTL</div>
+    <h1>Last Level Cache</h1>
+    <div class="tag">AXI5 · PIPT · Sectored</div>
+    <nav id="nav"></nav>
+  </aside>
+  <main>
+    <div class="crumb">文档 / 使用</div>
+    <h1 class="page">06 编程模型</h1>
+    <p class="lead">APB 字对齐，<code>paddr[11:2]</code> 为寄存器号。基址由 SoC 映射。</p>
+
+    <h2>1. APB 寄存器</h2>
+    <h3 id="ctrl">CTRL <code>0x00</code> 复位值 <code>0x0000_0001</code></h3>
+    <p>APB 字对齐，索引是 <code>paddr[11:2]</code>。字节地址 <code>0x00</code> 对应字号 <code>10'h000</code>，读写的都是内部 <code>ctrl</code>。复位后 <code>ctrl=1</code>：cache 开、write-back、Normal、不把 QoS0 当 lightest。</p>
+    <p>写是整字覆盖：<code>ctrl &lt;= pwdata</code>。改一位必须先读再改再写，不要只写 <code>0x20</code> 把 ENABLE 清掉。读回即当前 <code>ctrl</code>。[31:6] 能存，硬件不用。<code>pready</code> 恒 1，<code>pslverr</code> 恒 0。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 980 130" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="CTRL 0x00 位域">
+        <rect width="980" height="130" fill="#fffcf6"/>
+        <rect x="20" y="28" width="400" height="56" rx="6" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="220" y="52" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">[31:6] 保留</text>
+        <text x="220" y="72" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">可读写，无功能</text>
+        <rect x="428" y="28" width="100" height="56" rx="6" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="478" y="52" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">[5]</text>
+        <text x="478" y="72" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">LIGHTEST</text>
+        <rect x="536" y="28" width="140" height="56" rx="6" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="606" y="52" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">[4:3]</text>
+        <text x="606" y="72" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">BUFMODE</text>
+        <rect x="684" y="28" width="140" height="56" rx="6" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="754" y="52" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">[2:1]</text>
+        <text x="754" y="72" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">PERSIST</text>
+        <rect x="832" y="28" width="128" height="56" rx="6" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="896" y="52" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">[0]</text>
+        <text x="896" y="72" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">ENABLE</text>
+        <text x="20" y="110" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">接到每个 bank：llc_enable / persist / bufmode；LIGHTEST_QOS0 接到 llc_axi_slave。</text>
+      </svg>
+    </div>
+    <table>
+      <thead><tr><th>位</th><th>名</th><th>复位</th><th>接到哪</th><th>做什么</th></tr></thead>
+      <tbody>
+        <tr><td>0</td><td>ENABLE</td><td>1</td><td><code>llc_enable</code></td><td>0 = 全部走 Bypass，不查 tag、不分配</td></tr>
+        <tr><td>[2:1]</td><td>PERSIST</td><td>00</td><td><code>persist</code></td><td>写进 cache 之后要不要立刻下 DDR、BRESP 等不等 DDR</td></tr>
+        <tr><td>[4:3]</td><td>BUFMODE</td><td>00</td><td><code>bufmode</code></td><td>Normal / Bypass / WriteBuf：查不查、写 miss 填不填</td></tr>
+        <tr><td>5</td><td>LIGHTEST_QOS0</td><td>0</td><td><code>lightest_on_qos0</code></td><td>1 时 <code>AxQOS==0</code> 也当 lightest fill</td></tr>
+        <tr><td>[31:6]</td><td>—</td><td>0</td><td>无</td><td>读回写下的值，无副作用</td></tr>
+      </tbody>
+    </table>
+
+    <h4>ENABLE[0]</h4>
+    <p>bank 里 <code>do_bypass = !llc_enable || (bufmode==BYPASS)</code>。关 ENABLE 和 BUFMODE=Bypass 效果一样：不查找、不占 MSHR，beat 直通 DDR。复位为 1，上电即缓存。关之前应先把脏数据弄走（先切 WT 或保证没有要的脏行），本 IP <strong>没有</strong> 硬件全片 flush。</p>
+
+    <h4>PERSIST[2:1] — 写持久性</h4>
+    <table>
+      <thead><tr><th>编码</th><th>名</th><th>store / 原子写之后</th><th>BRESP 何时回</th></tr></thead>
+      <tbody>
+        <tr><td><code>00</code></td><td>Write-back</td><td>只改 SRAM、置 dirty。DDR 等到替换或两扇都脏合并写回</td><td>cache 写完即可</td></tr>
+        <tr><td><code>01</code></td><td>Write-through</td><td>SRAM 之外再发一拍到 DDR</td><td>不必等 DDR 写完</td></tr>
+        <tr><td><code>10</code></td><td>Immediate</td><td>同 WT 下 DDR</td><td>等到 DDR 写完成（<code>persist_wait</code>）</td></tr>
+      </tbody>
+    </table>
+    <p><code>11</code> 未定义，不要写。普通 DRAM、可丢最近几笔写：用 WB。要内存侧尽快看见：WT 或 IMM。两档都是「SRAM 之外再打一拍 DDR」，差别只在 <strong>BRESP 等不等这拍写完</strong>。</p>
+    <table>
+      <thead><tr><th></th><th>WT <code>01</code></th><th>IMM <code>10</code></th></tr></thead>
+      <tbody>
+        <tr><td>下 DDR</td><td>是，单拍 write-through</td><td>同样是</td></tr>
+        <tr><td>BRESP</td><td>命令发出去就可以回（<code>need_rsp=0</code>）</td><td>等到 DDR 写响应（<code>persist_wait</code>，进 <code>S_MEM_WAIT</code>）</td></tr>
+        <tr><td>主机延迟</td><td>接近命中写</td><td>多一段 DDR 写延迟</td></tr>
+        <tr><td>B 的含义</td><td>「LLC 已收下并已发出去」</td><td>「DDR 控制器已完成这笔写」</td></tr>
+      </tbody>
+    </table>
+    <p>AXI 没有单独的「持久完成」通道，只能用 B 的早晚表达。WT 对应经典 write-through：核不要为 DRAM 写延迟停住，DMA 要看见新值再自己 fence / 再读一次。IMM 对应持久内存或掉电语义：软件把 B 当成「已经到可恢复介质这一侧」。本 IP 等到的是 DDR 控制器的写响应，不是颗粒内部的 tWR 或电源域掉电保证。</p>
+    <h4>什么业务用 WT，什么用 IMM</h4>
+    <p>默认算子路径用 WB。只有「别人要从 DDR 看见」或「掉电不能丢」才离开 WB。WT 和 IMM 都是每笔 store 打 DDR，decode 写 KV、训练写激活走这两档会把 token 延迟绑在 DRAM 上。</p>
+    <table>
+      <thead><tr><th>档</th><th>适合</th><th>不适合</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>WB（默认）</td>
+          <td>LLM decode 的 KV 写、本层激活、权重在算子里复用；只有 LLC 自己稍后还要读</td>
+          <td>另一芯片/DMA 马上从 DDR 拉这块；掉电要保住最后一笔</td>
+        </tr>
+        <tr>
+          <td>WT</td>
+          <td>CPU/NPU 产数据、DMA/网卡稍后读，可接受「B 之后再过一会儿才到 DDR」；调试时希望内存里差不多是新的；软实时、丢最近几笔无所谓</td>
+          <td>doorbell 响了对方立刻 DMA（B 回来时写可能还在飞）；journal / checkpoint 提交</td>
+        </tr>
+        <tr>
+          <td>IMM</td>
+          <td>持久内存；WAL/文件系统提交；训练 checkpoint 的 commit 记录；「描述符已发布，对端可以 DMA」的握手；安全/掉电要承认的最后状态</td>
+          <td>每 token 写 KV、大块权重加载的热路径（每笔卡 DDR 写）</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>LLM 常见拆法：算子和 KV 用 WB；把 buffer 交给 PCIe/DMA 之前对那几行切 IMM（或只对门铃 store 用 IMM）；checkpoint 只对 commit 记录用 IMM，重量数据仍可 WB 再 fence。整片长期 WT/IMM 当默认，带宽和 TPOT 都会掉。</p>
+
+    <h4>BUFMODE[4:3] — 分配策略</h4>
+    <table>
+      <thead><tr><th>编码</th><th>名</th><th>读 miss</th><th>写 miss</th></tr></thead>
+      <tbody>
+        <tr><td><code>00</code></td><td>Normal</td><td>128B fill 再给数据</td><td>先 fill 再按 strobe 合并（原子同样）</td></tr>
+        <tr><td><code>01</code></td><td>Bypass</td><td>不进 cache，单拍打 DDR</td><td>同左</td></tr>
+        <tr><td><code>10</code></td><td>WriteBuf</td><td>同 Normal</td><td>不填 DDR，只把这次写的字节标 Valid/Dirty。同行其余字节不是旧内存，是未定义</td></tr>
+      </tbody>
+    </table>
+    <p>WriteBuf 只作用于普通写（<code>wr_validate</code>），原子仍走 fill+ALU。大块 DMA 写入、随后 CPU 不再读「没写过的洞」时可以用；要完整旧行不要开。</p>
+
+    <h4>LIGHTEST_QOS0[5]</h4>
+    <p>默认 0：只有 <code>AxUSER[0]=1</code> 才是 lightest。置 1 后，<code>AxQOS==0</code> 的请求也标 lightest（与 USER[0] 或在一起）。互连只会打 QoS、没有 USER 时用这一位。demand 应打非 0 QoS（文档常用 8），否则全被当成后台填。含义见 <a href="05_protocol_atomics.html#lightest">05</a>。</p>
+
+    <h4>常用取值</h4>
+    <table>
+      <thead><tr><th>CTRL</th><th>场景</th></tr></thead>
+      <tbody>
+        <tr><td><code>0x0000_0001</code></td><td>复位 / 默认：WB + Normal</td></tr>
+        <tr><td><code>0x0000_0003</code></td><td>WT + Normal，写完 DDR 上也有，B 不等 DDR</td></tr>
+        <tr><td><code>0x0000_0005</code></td><td>IMM + Normal，B 表示已到 DDR</td></tr>
+        <tr><td><code>0x0000_0009</code></td><td>WB + Bypass（ENABLE 仍 1，但 BUFMODE 旁路）</td></tr>
+        <tr><td><code>0x0000_0000</code></td><td>ENABLE=0，全部 Bypass</td></tr>
+        <tr><td><code>0x0000_0021</code></td><td>WB + Normal + QoS0 当 lightest</td></tr>
+      </tbody>
+    </table>
+    <p>改 PERSIST/BUFMODE <strong>不会</strong>冲掉已缓存的行。切 Bypass 前先 fence 掉在途 AXI，必要时先 WT 把脏写出去。切回 Normal 后旧脏行仍在，直到替换。</p>
+    <h3>STATUS <code>0x04</code></h3>
+    <p>读：<code>{misses[15:0], hits[15:0]}</code> 快照。写任意值：清零 hits/misses。</p>
+    <h3>INFO <code>0x08</code> 只读</h3>
+    <p><code>{SEC_OFF_W[7:0], LINE_OFF_W[7:0], NUM_WAYS[7:0], NUM_BANKS[7:0]}</code></p>
+    <h3>HITS <code>0x10</code> / MISSES <code>0x14</code></h3>
+    <p>32 位计数。当前顶层未接 bank 脉冲（接 0）；集成时把 bank 的 hit/miss 单周期脉冲接到 <code>llc_csr</code>。</p>
+    <h3>CAP_BANK <code>0x18</code> / LINE <code>0x1C</code></h3>
+    <p>只读，字节数：<code>BANK_BYTES</code>、<code>LINE_BYTES</code>。</p>
+
+    <h2>2. 推荐软件流程</h2>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 980 280" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="上电与切 Bypass 流程">
+        <rect width="980" height="280" fill="#fffcf6"/>
+        <text x="20" y="28" font-size="13" font-weight="700" font-family="Segoe UI, PingFang SC, sans-serif">上电</text>
+        <rect x="20" y="44" width="160" height="52" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="100" y="74" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">rst_n 释放</text>
+        <rect x="210" y="44" width="180" height="52" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="300" y="74" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">读 INFO 核对几何</text>
+        <rect x="420" y="44" width="240" height="52" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="540" y="74" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">写 CTRL · 通常 WB+Normal</text>
+        <text x="20" y="130" font-size="13" font-weight="700" font-family="Segoe UI, PingFang SC, sans-serif">切 Bypass</text>
+        <rect x="20" y="146" width="220" height="52" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="130" y="176" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">可选 PERSIST=WT</text>
+        <rect x="270" y="146" width="200" height="52" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="370" y="176" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">fence 等 AXI 完成</text>
+        <rect x="500" y="146" width="280" height="52" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="640" y="176" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">BUFMODE=Bypass 或 ENABLE=0</text>
+        <text x="20" y="230" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">此后 LLC 不保证缓存与 DDR 一致。持久内存用 PERSIST=IMM：BRESP 表示数据已到 DDR 控制器。</text>
+        <text x="20" y="254" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">预取：fill 的 ARUSER[0]=1，避免挤占 demand。</text>
+      </svg>
+    </div>
+
+    <h2>3. 与驱动 / 编译器</h2>
+    <ul>
+      <li>普通 <code>ld/st</code> 无需 hint。</li>
+      <li>整数原子：按 AXI5 发 <code>AWATOP</code>（Armv8 <code>LDADD</code> 等由互连转换）。</li>
+      <li>FP32 原子：互连或驱动需把 <code>AWUSER[3:1]</code> 打上；若 CPU 无此编码，可由 NPU/自定义 master 发出。</li>
+    </ul>
+    <div class="pager" id="pager"></div>
+  </main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

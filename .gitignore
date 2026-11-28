@@ -1,0 +1,32 @@
+﻿# Simulation outputs
+csrc/
+simv*
+*.daidir/
+verdiLog/
+*.fsdb
+*.vpd
+*.vcd
+ucli.key
+novas.*
+
+# SpyGlass
+lint/work/
+lint/logs/
+
+# Synthesis / P&R generated data
+syn/work/
+syn/netlist/
+*.ddc
+*.sdf
+*.spef
+*.def
+*.ndm
+*.gds
+*.svf
+*_output.txt
+command.log
+*_command.log
+
+# OS
+.DS_Store
+Thumbs.db

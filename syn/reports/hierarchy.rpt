@@ -1,0 +1,110 @@
+ 
+****************************************
+Report : hierarchy
+Design : llc_top
+Version: V-2023.12-SP1
+Date   : Sun Sep 20 17:22:49 2026
+****************************************
+
+Information: This design contains unmapped logic. (RPT-7)
+
+llc_top
+    GTECH_AND2                                              gtech
+    GTECH_BUF                                               gtech
+    GTECH_NOT                                               gtech
+    llc_axi_master_0
+        GTECH_AND2                                          gtech
+        GTECH_BUF                                           gtech
+        GTECH_NOT                                           gtech
+        GTECH_OR2                                           gtech
+    llc_axi_slave_0
+        GTECH_AND2                                          gtech
+        GTECH_BUF                                           gtech
+        GTECH_NOT                                           gtech
+        GTECH_OR2                                           gtech
+        llc_fifo_DW87_DEPTH8_0
+            GTECH_AND2                                      gtech
+            GTECH_BUF                                       gtech
+            GTECH_NOT                                       gtech
+            GTECH_OR2                                       gtech
+        llc_fifo_DW87_DEPTH8_1
+            GTECH_AND2                                      gtech
+            GTECH_BUF                                       gtech
+            GTECH_NOT                                       gtech
+            GTECH_OR2                                       gtech
+    llc_bank_0
+        GTECH_AND2                                          gtech
+        GTECH_BUF                                           gtech
+        GTECH_NOT                                           gtech
+        GTECH_OR2                                           gtech
+        llc_atomic_alu_0
+            GTECH_AND2                                      gtech
+            GTECH_BUF                                       gtech
+            GTECH_NOT                                       gtech
+            GTECH_OR2                                       gtech
+            GTECH_XOR2                                      gtech
+            llc_fp32_alu_0
+                GTECH_AND2                                  gtech
+                GTECH_BUF                                   gtech
+                GTECH_NOT                                   gtech
+                GTECH_OR2                                   gtech
+                GTECH_XOR2                                  gtech
+        llc_data_array_0
+            GTECH_AND2                                      gtech
+            GTECH_BUF                                       gtech
+            GTECH_NOT                                       gtech
+            llc_sram_1rw_00000100_00000007_00000080
+        llc_plru_00000002_00000010_0
+            GTECH_AND2                                      gtech
+            GTECH_BUF                                       gtech
+            GTECH_NOT                                       gtech
+        llc_tag_array_0
+            GTECH_AND2                                      gtech
+            GTECH_BUF                                       gtech
+            GTECH_NOT                                       gtech
+    llc_cross_split_0
+        GTECH_AND2                                          gtech
+        GTECH_BUF                                           gtech
+        GTECH_NOT                                           gtech
+        GTECH_OR2                                           gtech
+        GTECH_XOR2                                          gtech
+    llc_csr_0
+        GTECH_AND2                                          gtech
+        GTECH_BUF                                           gtech
+        GTECH_NOT                                           gtech
+        GTECH_OR2                                           gtech
+    llc_fifo_DW372_DEPTH4_0
+        GTECH_AND2                                          gtech
+        GTECH_BUF                                           gtech
+        GTECH_NOT                                           gtech
+        GTECH_OR2                                           gtech
+    llc_id_reorder_0
+        GTECH_AND2                                          gtech
+        GTECH_BUF                                           gtech
+        GTECH_NOT                                           gtech
+    llc_mem_arb_0
+        GTECH_AND2                                          gtech
+        GTECH_BUF                                           gtech
+        GTECH_NOT                                           gtech
+        GTECH_OR2                                           gtech
+        llc_rr_arb_00000001_0
+            GTECH_AND2                                      gtech
+            GTECH_BUF                                       gtech
+            GTECH_NOT                                       gtech
+            GTECH_OR2                                       gtech
+        llc_rr_arb_00000001_1
+            GTECH_AND2                                      gtech
+            GTECH_BUF                                       gtech
+            GTECH_NOT                                       gtech
+            GTECH_OR2                                       gtech
+        llc_rr_arb_00000001_2
+            GTECH_AND2                                      gtech
+            GTECH_BUF                                       gtech
+            GTECH_NOT                                       gtech
+            GTECH_OR2                                       gtech
+    llc_rr_arb_00000001_3
+        GTECH_AND2                                          gtech
+        GTECH_BUF                                           gtech
+        GTECH_NOT                                           gtech
+        GTECH_OR2                                           gtech
+1

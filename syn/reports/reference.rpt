@@ -1,0 +1,42 @@
+ 
+****************************************
+Report : reference
+Design : llc_top
+Version: V-2023.12-SP1
+Date   : Sun Sep 20 17:30:02 2026
+****************************************
+
+Attributes:
+    b - black box (unknown)
+   bo - allows boundary optimization
+    d - dont_touch
+   mo - map_only
+    h - hierarchical
+    n - noncombinational
+    r - removable
+    s - synthetic operator
+    u - contains unmapped logic
+
+Reference          Library       Unit Area   Count    Total Area   Attributes
+-----------------------------------------------------------------------------
+AN2D1BWP7T40P140   tcbn28hpcplusbwp7t40p140tt0p9v25c     0.392000       2     0.784000
+BUFFD12BWP7T40P140 tcbn28hpcplusbwp7t40p140tt0p9v25c     1.666000       1     1.666000
+DEL025D1BWP7T40P140 tcbn28hpcplusbwp7t40p140tt0p9v25c     0.294000       2     0.588000
+INR3D1BWP7T40P140  tcbn28hpcplusbwp7t40p140tt0p9v25c     0.784000       1     0.784000
+INVD1BWP7T40P140   tcbn28hpcplusbwp7t40p140tt0p9v25c     0.196000       1     0.196000
+INVD6BWP7T40P140   tcbn28hpcplusbwp7t40p140tt0p9v25c     0.686000      10     6.860000
+INVD12BWP7T40P140  tcbn28hpcplusbwp7t40p140tt0p9v25c     1.274000       3     3.822000
+TIEHBWP7T40P140    tcbn28hpcplusbwp7t40p140tt0p9v25c     0.196000       1     0.196000
+TIELBWP7T40P140    tcbn28hpcplusbwp7t40p140tt0p9v25c     0.196000       1     0.196000
+llc_axi_master_0              12938.057959       1  12938.057959  h, n
+llc_axi_slave_0                9395.652035       1   9395.652035  h, n
+llc_bank_0                    22832.823946       1  22832.823946  b, h, n
+llc_cross_split_0              4144.615995       1   4144.615995  h, n
+llc_csr_0                       199.430000       1    199.430000  h, n
+llc_fifo_DW372_DEPTH4_0        3924.018018       1   3924.018018  h, n
+llc_id_reorder_0              12107.410029       1  12107.410029  h, n
+llc_mem_arb_0                     4.018000       1      4.018000  h
+llc_rr_arb_00000001_3             0.000000       1      0.000000  h
+-----------------------------------------------------------------------------
+Total 18 references                                 65561.117984
+1

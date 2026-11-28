@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 280" width="980" height="280" role="img" aria-label="single axi_if">
+  <rect width="980" height="280" fill="#fffcf6"/>
+  <style>
+    .t { font-family: Segoe UI, PingFang SC, Noto Sans SC, Microsoft YaHei, sans-serif; }
+    .m { font-family: Consolas, Sarasa Mono SC, monospace; }
+  </style>
+
+  <text x="20" y="28" font-size="15" font-weight="700" class="t">修复：合成一套 axi_if，master[0]+slave[0] 共用 aresetn</text>
+  <rect x="20" y="70" width="210" height="100" rx="10" fill="#f7edd8" stroke="#8a6a3a" stroke-width="1.5"/>
+  <text x="125.0" y="116.0" text-anchor="middle" font-size="14" font-weight="700" class="t">VIP Master[0]</text>
+<text x="125.0" y="136.0" text-anchor="middle" font-size="12" fill="#5c564c" class="t">打 DUT 前端</text>
+  <rect x="385" y="70" width="210" height="100" rx="10" fill="#f8e6dc" stroke="#b5471a" stroke-width="1.5"/>
+  <text x="490.0" y="116.0" text-anchor="middle" font-size="14" font-weight="700" class="t">DUT llc_top</text>
+<text x="490.0" y="136.0" text-anchor="middle" font-size="12" fill="#5c564c" class="t">slave ← 核 / master → DDR</text>
+  <rect x="750" y="70" width="210" height="100" rx="10" fill="#e7f0ea" stroke="#1f4d3a" stroke-width="1.5"/>
+  <text x="855.0" y="116.0" text-anchor="middle" font-size="14" font-weight="700" class="t">VIP Slave[0]</text>
+<text x="855.0" y="136.0" text-anchor="middle" font-size="12" fill="#5c564c" class="t">DDR 存储模型</text>
+  <line x1="230" y1="120" x2="385" y2="120" stroke="#1c1915" stroke-width="1.8"/>
+  <line x1="595" y1="120" x2="750" y2="120" stroke="#1c1915" stroke-width="1.8"/>
+  <text x="490" y="220" text-anchor="middle" font-size="13" class="t">tb_top 对 axi_if.master_if[0] 与 slave_if[0] 同时驱 aresetn</text>
+
+</svg>

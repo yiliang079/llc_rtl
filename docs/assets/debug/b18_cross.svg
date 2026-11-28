@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 320" width="980" height="320" role="img" aria-label="cross sector">
+  <rect width="980" height="320" fill="#fffcf6"/>
+  <style>
+    .t { font-family: Segoe UI, PingFang SC, Noto Sans SC, Microsoft YaHei, sans-serif; }
+    .m { font-family: Consolas, Sarasa Mono SC, monospace; }
+  </style>
+
+  <text x="20" y="28" font-size="15" font-weight="700" class="t">0x107C 起 8 字节：跨 128B 扇区，也跨 32B beat</text>
+  <rect x="40" y="70" width="430" height="70" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+  <text x="255" y="100" text-anchor="middle" font-size="13" class="m">sector0  … 0x107C 0x107D 0x107E 0x107F</text>
+  <text x="255" y="122" text-anchor="middle" font-size="11" fill="#5c564c" class="t">beat lane 0x1C..0x1F</text>
+  <rect x="510" y="70" width="430" height="70" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+  <text x="725" y="100" text-anchor="middle" font-size="13" class="m">sector1  0x1080 0x1081 0x1082 0x1083</text>
+  <text x="725" y="122" text-anchor="middle" font-size="11" fill="#5c564c" class="t">下一 beat lane 0x00..0x03</text>
+  <text x="40" y="180" font-size="13" class="t">旧 pack：addr[4:0]+i ≥ 32 被截掉，高 4 字节丢失</text>
+  <text x="40" y="208" font-size="13" class="t">旧 split strobe：只按第一个 32B beat 切，后半扇区 strobe=0</text>
+  <text x="40" y="250" font-size="13" fill="#1f4d3a" class="t">修复：lane=5'(addr[4:0]+i) 绕回；按每个字节 a=addr+i 的 a[7]/a[4:0] 填 strobe</text>
+  <text x="40" y="290" font-size="13" class="t">wysiwyg_enable=1：VIP 按真实 byte lane 驱动，避免窄访问被右对齐</text>
+
+</svg>

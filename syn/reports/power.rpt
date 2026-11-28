@@ -1,0 +1,81 @@
+Information: Propagating switching activity (low effort zero delay simulation). (PWR-6)
+Warning: Design has unannotated primary inputs. (PWR-414)
+Warning: Design has unannotated sequential cell outputs. (PWR-415)
+Warning: Design has unannotated black box outputs. (PWR-428)
+ 
+****************************************
+Report : power
+        -analysis_effort low
+Design : llc_top
+Version: V-2023.12-SP1
+Date   : Sun Sep 20 17:30:02 2026
+****************************************
+
+
+Library(s) Used:
+
+    tcbn28hpcplusbwp7t40p140tt0p9v25c (File: /home/ray/ic/cell_lib/tcbn28hpcplusbwp7t40p140tt0p9v25c.db)
+
+
+Operating Conditions: tt0p9v25c   Library: tcbn28hpcplusbwp7t40p140tt0p9v25c
+Wire Load Model Mode: segmented
+
+Design        Wire Load Model            Library
+------------------------------------------------
+llc_top                ZeroWireload      tcbn28hpcplusbwp7t40p140tt0p9v25c
+llc_csr_0              ZeroWireload      tcbn28hpcplusbwp7t40p140tt0p9v25c
+llc_axi_slave_0        ZeroWireload      tcbn28hpcplusbwp7t40p140tt0p9v25c
+llc_cross_split_0      ZeroWireload      tcbn28hpcplusbwp7t40p140tt0p9v25c
+llc_id_reorder_0       ZeroWireload      tcbn28hpcplusbwp7t40p140tt0p9v25c
+llc_fifo_DW372_DEPTH4_0 ZeroWireload     tcbn28hpcplusbwp7t40p140tt0p9v25c
+llc_bank_0             ZeroWireload      tcbn28hpcplusbwp7t40p140tt0p9v25c
+llc_rr_arb_00000001_3  ZeroWireload      tcbn28hpcplusbwp7t40p140tt0p9v25c
+llc_mem_arb_0          ZeroWireload      tcbn28hpcplusbwp7t40p140tt0p9v25c
+llc_axi_master_0       ZeroWireload      tcbn28hpcplusbwp7t40p140tt0p9v25c
+llc_fifo_DW87_DEPTH8_1 ZeroWireload      tcbn28hpcplusbwp7t40p140tt0p9v25c
+llc_fifo_DW87_DEPTH8_0 ZeroWireload      tcbn28hpcplusbwp7t40p140tt0p9v25c
+llc_tag_array_0        ZeroWireload      tcbn28hpcplusbwp7t40p140tt0p9v25c
+llc_data_array_0       ZeroWireload      tcbn28hpcplusbwp7t40p140tt0p9v25c
+llc_plru_00000002_00000010_0 ZeroWireload tcbn28hpcplusbwp7t40p140tt0p9v25c
+llc_atomic_alu_0       ZeroWireload      tcbn28hpcplusbwp7t40p140tt0p9v25c
+llc_fp32_alu_0         ZeroWireload      tcbn28hpcplusbwp7t40p140tt0p9v25c
+llc_rr_arb_00000001_0  ZeroWireload      tcbn28hpcplusbwp7t40p140tt0p9v25c
+llc_rr_arb_00000001_1  ZeroWireload      tcbn28hpcplusbwp7t40p140tt0p9v25c
+llc_rr_arb_00000001_2  ZeroWireload      tcbn28hpcplusbwp7t40p140tt0p9v25c
+
+
+Global Operating Voltage = 0.9  
+Power-specific unit information :
+    Voltage Units = 1V
+    Capacitance Units = 1.000000pf
+    Time Units = 1ns
+    Dynamic Power Units = 1mW    (derived from V,C,T units)
+    Leakage Power Units = 1nW
+
+
+Attributes
+----------
+i - Including register clock pin internal power
+
+
+  Cell Internal Power  =  33.0157 mW   (99%)
+  Net Switching Power  = 196.1808 uW    (1%)
+                         ---------
+Total Dynamic Power    =  33.2119 mW  (100%)
+
+Cell Leakage Power     =  35.6854 uW
+
+
+                 Internal         Switching           Leakage            Total
+Power Group      Power            Power               Power              Power   (   %    )  Attrs
+--------------------------------------------------------------------------------------------------
+io_pad             0.0000            0.0000            0.0000            0.0000  (   0.00%)
+memory             0.0000            0.0000            0.0000            0.0000  (   0.00%)
+black_box          0.0000        3.8590e-03            0.0000        3.8590e-03  (   0.01%)
+clock_network     32.8355        2.0972e-02          819.3470           32.8573  (  98.81%)  i
+register       8.1238e-02        8.2448e-03        1.8553e+04            0.1081  (   0.32%)
+sequential         0.0000            0.0000            0.0000            0.0000  (   0.00%)
+combinational      0.1028            0.1631        1.6313e+04            0.2822  (   0.85%)
+--------------------------------------------------------------------------------------------------
+Total             33.0195 mW         0.1962 mW     3.5685e+04 nW        33.2514 mW
+1

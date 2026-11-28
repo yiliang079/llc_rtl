@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>04 地址映射 · LLC RTL</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">LLC RTL</div>
+    <h1>Last Level Cache</h1>
+    <div class="tag">AXI5 · PIPT · Sectored</div>
+    <nav id="nav"></nav>
+  </aside>
+  <main>
+    <div class="crumb">文档 / 设计</div>
+    <h1 class="page">04 地址映射（PIPT）</h1>
+    <p class="lead">物理地址从低到高切开，告诉 LLC：这拍数据在哪个 bank、哪一个 set、哪条 way 上的哪一行、行里哪个 128B、扇区内第几个字节。默认产品几何：4 bank × 16-way × 128 set × 256B line。下面位号按这个几何写；SMOKE 会变窄。</p>
+    <div class="jump">
+      <a href="#bits">位域</a>
+      <a href="#off">[6:0] offset</a>
+      <a href="#sec">[7] sector</a>
+      <a href="#bank">[9:8] bank</a>
+      <a href="#idx">[16:10] index</a>
+      <a href="#tag">[47:17] tag</a>
+      <a href="#ex">例子</a>
+      <a href="#mmu">谁先译成 PA</a>
+    </div>
+
+    <h2 id="bits">位域</h2>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 980 170" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="PIPT 物理地址位域">
+        <rect width="980" height="170" fill="#fffcf6"/>
+        <text x="20" y="24" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">默认 NUM_BANKS=4 → BANK_W=2 · AXI_ADDR_W=48</text>
+        <rect x="20" y="40" width="360" height="64" rx="6" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="200" y="66" text-anchor="middle" font-size="15" font-weight="700" font-family="Segoe UI, sans-serif">tag</text>
+        <text x="200" y="88" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Consolas, monospace">[47:17] · 31b</text>
+        <rect x="380" y="40" width="160" height="64" rx="6" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="460" y="66" text-anchor="middle" font-size="15" font-weight="700" font-family="Segoe UI, sans-serif">index</text>
+        <text x="460" y="88" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Consolas, monospace">[16:10] · 7b · 128 sets</text>
+        <rect x="540" y="40" width="120" height="64" rx="6" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="600" y="66" text-anchor="middle" font-size="15" font-weight="700" font-family="Segoe UI, sans-serif">bank</text>
+        <text x="600" y="88" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Consolas, monospace">[9:8] · 2b</text>
+        <rect x="660" y="40" width="90" height="64" rx="6" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="705" y="66" text-anchor="middle" font-size="15" font-weight="700" font-family="Segoe UI, sans-serif">sec</text>
+        <text x="705" y="88" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Consolas, monospace">[7]</text>
+        <rect x="750" y="40" width="210" height="64" rx="6" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="855" y="66" text-anchor="middle" font-size="15" font-weight="700" font-family="Segoe UI, sans-serif">byte in sector</text>
+        <text x="855" y="88" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Consolas, monospace">[6:0] · 7b</text>
+        <text x="20" y="132" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">MSB</text>
+        <text x="960" y="132" text-anchor="end" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">LSB</text>
+        <text x="20" y="154" font-size="12" fill="#5c564c" font-family="Consolas, monospace">llc_pkg::addr_bank / addr_index / addr_tag / addr_sector / sector_align / line_align</text>
+      </svg>
+    </div>
+    <table>
+      <thead><tr><th>字段</th><th>位</th><th>宽度</th><th>取值</th><th>一句话</th></tr></thead>
+      <tbody>
+        <tr><td>byte offset</td><td>[6:0]</td><td>7</td><td>0…127</td><td>当前 128B sector 里的字节号</td></tr>
+        <tr><td>sector</td><td>[7]</td><td>1</td><td>0 / 1</td><td>一行里的前/后半 128B</td></tr>
+        <tr><td>bank</td><td>[9:8]</td><td>2</td><td>0…3</td><td>按 256B line 交错进哪家店</td></tr>
+        <tr><td>index</td><td>[16:10]</td><td>7</td><td>0…127</td><td>该 bank 里第几个 set</td></tr>
+        <tr><td>tag</td><td>[47:17]</td><td>31</td><td>—</td><td>和目录里存的物理 tag 比，决定 hit/miss</td></tr>
+      </tbody>
+    </table>
+    <p>函数在 <code>llc_pkg</code>：<code>addr_bank / addr_index / addr_tag / addr_sector / addr_beat / addr_sec_beat / sector_align / line_align</code>。位号是从几何推出来的，不是写死的魔法数：<code>LINE_OFF_W=8</code>（256B）、<code>BANK_W=2</code>、<code>SET_W=7</code>、<code>TAG_W=48-7-2-8=31</code>。</p>
+    <p><strong>PIPT</strong>：这些位全部来自物理地址。没有虚拟 index，进程换页表不会在 LLC 里变出第二份复印件。</p>
+
+    <h2 id="off">[6:0] byte offset — 扇区内偏移</h2>
+    <p>一个 sector 是 128B，需要 7 bit 才能点到每一个字节。<code>addr[6:0]</code> 就是「在这 128B 复印件里从哪开始」。</p>
+    <ul>
+      <li><code>[6:5]</code> 再切成扇区内第几拍：AXI 一拍 32B，一个 sector = 4 beat。<code>addr_sec_beat = addr[6:5]</code> → 0…3。</li>
+      <li>原子 ALU 还用更低几位选 32b/64b lane：<code>addr[4:2]</code> 选 8 条 32b，<code>addr[4:3]</code> 选 4 条 64b。</li>
+      <li><code>sector_align(addr)</code> 把 [6:0] 清零，fill 永远从扇区头拉 128B，不从随便一个字节起。</li>
+    </ul>
+    <p>软件地址不必 128B 对齐。未对齐只影响从哪一拍开始用；跨过 <code>offset+size &gt; 128</code> 会触发 <code>crosses_sector</code>，原子直接 SLVERR，普通访问由 <code>llc_cross_split</code> 拆成两次。</p>
+
+    <h2 id="sec">[7] sector — 一行里的哪一半</h2>
+    <p>一行 256B = 两个 128B sector。bit7=0 是低半（字节 0…127），bit7=1 是高半（128…255）。同一 line 的两个 sector <strong>只差这一位</strong>，bank / index / tag 都相同，所以：</p>
+    <ul>
+      <li>共用一个 tag 项（一份目录，两套 Valid/Dirty）。</li>
+      <li>miss 只填碰到的那一半，另一半可以仍是 invalid。</li>
+      <li>写回可以只吐脏的那一个 sector，两个都脏则 <code>both_sec</code> 一次 256B。</li>
+    </ul>
+    <p><code>addr_beat = addr[7:5]</code> 是整行 8 拍里的第几拍：sector0 用 beat 0–3，sector1 用 4–7。</p>
+    <p>bit7 放在 bank 之下，是故意的：先选「行内哪一半」，再选「哪家店」。连续 256B 仍落在同一 bank，不会把一行拆到两家店（那样 tag 对不齐）。</p>
+
+    <h2 id="bank">[9:8] bank — 按行交错</h2>
+    <p>4 个 bank 各有自己的 tag SRAM、data SRAM、FSM、MSHR。把物理地址的 <code>addr[9:8]</code> 当店号：每过 256B 换一家。</p>
+    <table>
+      <thead><tr><th>地址</th><th>[9:8]</th><th>bank</th><th>同一行的另一半</th></tr></thead>
+      <tbody>
+        <tr><td><code>0x0000</code></td><td>00</td><td>0</td><td><code>0x0080</code> 仍是 bank 0</td></tr>
+        <tr><td><code>0x0100</code></td><td>01</td><td>1</td><td><code>0x0180</code></td></tr>
+        <tr><td><code>0x0200</code></td><td>10</td><td>2</td><td><code>0x0280</code></td></tr>
+        <tr><td><code>0x0300</code></td><td>11</td><td>3</td><td><code>0x0380</code></td></tr>
+        <tr><td><code>0x0400</code></td><td>00</td><td>0（下一 set）</td><td><code>0x0480</code></td></tr>
+      </tbody>
+    </table>
+    <p>流式 DMA 按 256B 往前走，四家店轮流干活，SRAM 口和 FSM 都用得上。若 bank 位放在更高（按 4KB 页交错），连续 4KB 会打进同一家店，另外三家闲着。</p>
+    <p><code>addr_bank = a[8 +: BANK_W]</code>。SMOKE 只有 1 个 bank 时 <code>BANK_W=1</code>，店号缩成 <code>addr[8]</code>，后面的 index/tag 会跟着左移。</p>
+
+    <h2 id="idx">[16:10] index — set 号</h2>
+    <p>每个 bank 是一组 <strong>组相联</strong>：128 个 set，每 set 16 路。index 指出「打开哪一个 set 的 16 个 tag 来比」。</p>
+    <p>容量账：<code>NUM_SETS = BANK_BYTES / (LINE_BYTES × NUM_WAYS) = 512KB / (256 × 16) = 128</code>，所以 7 bit。<code>addr_index = a[8+BANK_W +: SET_W]</code>，默认从 bit10 起。</p>
+    <ul>
+      <li>同一 bank、同一 index、不同 tag → 16 路里抢位置，满了按 PLRU 替换。</li>
+      <li>不同 index 之间不冲突：set 0 和 set 1 是两排抽屉。</li>
+      <li>MSHR 锁行用的是 <code>{tag, index}</code>（再加隐含的本 bank），不是单看 index。</li>
+    </ul>
+    <p>index 在 bank 之上：先按 256B 分完四家店，再在店内数「第几个 256B」。所以 <code>0x0000</code> 和 <code>0x0400</code> 都是 bank 0，但 set 从 0 变成 1。</p>
+
+    <h2 id="tag">[47:17] tag — 物理标签</h2>
+    <p>地址里除掉「行内偏移 + bank + index」剩下的高位，存在 tag SRAM 里。查找时：用 index 读出该 set 的 16 个 tag，和 <code>addr_tag</code> 逐路比较，再看 <code>occ</code>。相等且 occupied → line hit；再看 <code>valid[sector]</code> 才是 sector hit。</p>
+    <p>31 bit 来自 <code>TAG_W = AXI_ADDR_W − SET_W − BANK_W − LINE_OFF_W = 48 − 7 − 2 − 8</code>。两个不同的 256B 行若 bank 和 index 相同，只能靠 tag 区分；tag 不同就是不同复印件，不会混。</p>
+    <p>PIPT 用物理 tag：同一物理页被两个进程映射，LLC 里仍是一行。改页表不用 flush 这级 cache。</p>
+
+    <h2 id="ex">用一个地址走一遍</h2>
+    <p>例如 <code>PA = 0x0000_0000_0010_12A4</code>：</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 980 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="地址 0x001012A4 拆字段">
+        <rect width="980" height="200" fill="#fffcf6"/>
+        <text x="20" y="24" font-size="13" fill="#5c564c" font-family="Consolas, monospace">0x0010_12A4 · 低 21 位 = 1_0000_0001_0010_1010_0100</text>
+        <rect x="20" y="44" width="220" height="56" rx="6" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="130" y="66" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">tag = 8</text>
+        <text x="130" y="86" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">[47:17] = 0x1012A4&gt;&gt;17</text>
+        <rect x="248" y="44" width="150" height="56" rx="6" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="323" y="66" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">index = 4</text>
+        <text x="323" y="86" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">[16:10] = 0x12A4&gt;&gt;10</text>
+        <rect x="406" y="44" width="140" height="56" rx="6" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="476" y="66" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">bank = 2</text>
+        <text x="476" y="86" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">[9:8] = 10</text>
+        <rect x="554" y="44" width="140" height="56" rx="6" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="624" y="66" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">sec = 1</text>
+        <text x="624" y="86" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">[7] = 1</text>
+        <rect x="702" y="44" width="258" height="56" rx="6" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="831" y="66" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">offset = 0x24</text>
+        <text x="831" y="86" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">[6:0] · beat[6:5]=1</text>
+        <text x="20" y="128" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">去 bank 2 打开 set 4，16 个 tag 里找 8。命中再看 valid[1]。</text>
+        <text x="20" y="152" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">本扇区 0x0010_1280 … 0x0010_12FF。字节 0x24 落在扇区内第 1 拍（32B）。</text>
+        <text x="20" y="176" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">同行另一半 0x0010_1200（bit7=0）：同一 bank / set / tag，只是 valid[0]。</text>
+      </svg>
+      <p class="cap">同一 256B 行：<code>line_align = 0x0010_1200</code>。sector 1 miss 则从 <code>0x0010_1280</code> 拉 4 beat，不拉低半。</p>
+    </div>
+    <p>查找顺序可以记成一句话：<strong>bank 选店 → index 打开一排抽屉 → tag 对号入座 → sector 看哪一半有效 → offset 取字节。</strong></p>
+
+    <h2>交错效果</h2>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 980 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="256B line 交错分 bank">
+        <rect width="980" height="200" fill="#fffcf6"/>
+        <g font-family="Consolas, monospace" font-size="12" text-anchor="middle">
+          <rect x="20" y="36" width="170" height="70" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+          <text x="105" y="64" font-weight="700" font-family="Segoe UI, sans-serif" font-size="14">bank 0</text>
+          <text x="105" y="86" fill="#5c564c">0x0000 · 0x0400 …</text>
+          <rect x="210" y="36" width="170" height="70" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+          <text x="295" y="64" font-weight="700" font-family="Segoe UI, sans-serif" font-size="14">bank 1</text>
+          <text x="295" y="86" fill="#5c564c">0x0100 · 0x0500 …</text>
+          <rect x="400" y="36" width="170" height="70" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+          <text x="485" y="64" font-weight="700" font-family="Segoe UI, sans-serif" font-size="14">bank 2</text>
+          <text x="485" y="86" fill="#5c564c">0x0200 · 0x0600 …</text>
+          <rect x="590" y="36" width="170" height="70" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+          <text x="675" y="64" font-weight="700" font-family="Segoe UI, sans-serif" font-size="14">bank 3</text>
+          <text x="675" y="86" fill="#5c564c">0x0300 · 0x0700 …</text>
+        </g>
+        <text x="20" y="140" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">步长 0x100 = 256B。流式 DMA 可四 bank 并行。</text>
+        <text x="20" y="164" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">同一 cache line 的两个 sector 在同一 bank（只差 bit7），共享 tag。</text>
+      </svg>
+    </div>
+
+    <h2>与 DDR burst 对齐</h2>
+    <ul>
+      <li>Sector 对齐地址：<code>addr[6:0]==0</code></li>
+      <li>Fill 永远从 <code>sector_align(addr)</code> 开始传 128B</li>
+      <li>256B 写回从 <code>line_align(addr)</code> 开始传 8 beats</li>
+    </ul>
+    <p>这与“128B 匹配 DDR burst、256B 利用 row buffer”的 spec 一致。</p>
+
+    <h2>软件可见性</h2>
+    <p>软件仍使用普通物理地址；<strong>不必</strong>按 sector 对齐，但：</p>
+    <ul>
+      <li>原子操作应对齐到操作宽度（32/64b）且不得跨 128B</li>
+      <li>为减少 split，普通向量访问建议 32B 对齐</li>
+    </ul>
+    <p>PIPT 意味着 OS 改页表不会造成 LLC 别名；进程共享物理页即可共享缓存行。</p>
+
+    <h2 id="mmu">谁先把地址变成物理地址</h2>
+    <p>上面那些位<strong>不是</strong>主机必须打包的专用格式。CPU、GPU、NPU 仍然发普通 AXI 读写：<code>AWADDR/ARADDR</code> 是一根 48b 总线。本 IP 进门后用 <code>llc_pkg</code> 的函数把这 48b <strong>切开用</strong>。没有「请按 tag|index|bank 组包」的编程接口。</p>
+    <p>本 IP <strong>不含 MMU</strong>，不查页表、不做 VA→PA。它假定 slave 口上的地址<strong>已经是物理地址</strong>。翻译在更上级：</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 980 220" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="MMU 在 LLC 之前">
+        <rect width="980" height="220" fill="#fffcf6"/>
+        <rect x="16" y="28" width="150" height="70" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="91" y="58" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">CPU 核</text>
+        <text x="91" y="80" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">先发 VA</text>
+        <rect x="16" y="118" width="150" height="70" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="91" y="148" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">GPU / NPU</text>
+        <text x="91" y="170" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">VA 或设备 VA</text>
+        <rect x="200" y="70" width="200" height="80" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="300" y="104" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">MMU / SMMU</text>
+        <text x="300" y="128" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">页表：VA → 48b PA</text>
+        <rect x="440" y="70" width="240" height="80" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="560" y="104" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">本 LLC</text>
+        <text x="560" y="128" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">只切 PA，不翻译</text>
+        <rect x="720" y="70" width="240" height="80" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="840" y="104" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">DDR 控制器</text>
+        <text x="840" y="128" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">还是这根 PA</text>
+        <text x="16" y="210" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">CPU 用核内 MMU；GPU/DMA 常用系统 SMMU（ARM）或 IOMMU。本 IP 两边都是 AXI5，地址语义是物理的。</text>
+      </svg>
+      <p class="cap">GPU 总线协议、压缩地址、GPU VA 空间，都要在进 LLC 之前收成平坦物理地址。直接把 GPU VA 接到 slave，bank/index/tag 会对错行。</p>
+    </div>
+    <ul>
+      <li>CPU：核内 MMU 译完再出总线，或经过集群 MMU。进 LLC 的已是 PA。</li>
+      <li>GPU：多数先发虚拟地址（自己的 MMU，或主机 SMMU）。有的还有私有 VA、swizzle、tile。互连或 GPU 存储通路必须先译成和 CPU 同一套物理地址，CPU/GPU 共享一页才能打到同一 cache 行。</li>
+      <li>DMA / 网卡：走 IOMMU/SMMU，同样先 PA 再进本 slave。</li>
+    </ul>
+    <p>页表、ASID、权限、缺页，都不在本 IP。接错成 VA 时本模块不会报「这是虚拟地址」，只会按位切开，表现为错 bank、假命中、和 CPU 不共享。</p>
+    <p>集成位置见 <a href="08_integration.html#mmu">08 · 地址必须已是 PA</a>。</p>
+    <div class="pager" id="pager"></div>
+  </main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

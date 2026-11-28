@@ -1,0 +1,1348 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>11 时钟产生器 · LLC RTL</title>
+  <link rel="stylesheet" href="assets/style.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css" />
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">LLC RTL</div>
+    <h1>Last Level Cache</h1>
+    <div class="tag">AXI5 · PIPT · Sectored</div>
+    <nav id="nav"></nav>
+  </aside>
+  <main>
+    <div class="crumb">文档 / 验证</div>
+    <h1 class="page">11 小数分频时钟产生器</h1>
+    <p class="lead">TB VIP 公共模块 <code>clk_gen_frac</code>：Q32 相位累加器合成任意频率，占空比按百分比配置，抖动用 0–100 的幅度在<strong>周期</strong>或<strong>占空比</strong>上注入。VIP 默认 <code>FINE_EDGE=1</code>，边沿分辨率到 ps，可直接驱动 4 nm 场景下的 1 GHz LLC。</p>
+
+    <div class="jump">
+      <a href="#why">为什么用 NCO</a>
+      <a href="#arch">结构</a>
+      <a href="#lfsr">LFSR</a>
+      <a href="#pllrms">RMS / AMS</a>
+      <a href="#pllrms-rms">RMS 定义</a>
+      <a href="#pllrms-fs">百 fs</a>
+      <a href="#pllrms-ams">Verilog-AMS</a>
+      <a href="#pllrms-dist">$dist_normal</a>
+      <a href="#pllrms-pick">三种模型</a>
+      <a href="#math">公式</a>
+      <a href="#ports">端口</a>
+      <a href="#vip">嵌入 VIP</a>
+      <a href="#cfg">1 GHz 配置</a>
+      <a href="#w0">无抖动波形</a>
+      <a href="#w1">周期抖动</a>
+      <a href="#w2">占空比抖动</a>
+      <a href="#wfrac">小数分频</a>
+      <a href="#run">怎么跑</a>
+    </div>
+
+    <h2 id="why">1. 为什么不用整数计数器</h2>
+    <p>第一版 <code>clk_gen</code> 用 <code>base_period = CLK_FREQ_HZ / freq_hz</code> 个参考拍来数高低电平。要输出 1 GHz，参考至少 2 GHz，抖动步长 = 1 个参考周期。4 nm 数字后端参考大约 2–4 GHz，一步就是 250–500 ps，而 1% 周期抖动只有 10 ps，整数计数器根本走不动。</p>
+    <p>本模块改成 <strong>32 位相位累加器</strong>，即 <strong>NCO</strong>（<em>Numerically Controlled Oscillator</em>，数控振荡器；也常叫 <strong>DDS</strong>，<em>Direct Digital Synthesis</em>）：频率变成 <code>phase_inc</code> 的小数，占空比变成阈值比较。VIP 里再把本周期的 <code>phase_inc / duty_thr</code> 换成 <code>#delay</code>（<code>FINE_EDGE=1</code>），边沿不再钉在参考时钟上，1% / 10% 抖动能在波形上直接看见。</p>
+    <div class="ok">文件：<code>tb_axi_vip/common/clk_gen_frac.sv</code>、<code>clk_gen_if.sv</code>。顶层 <code>tb_top.u_clk_gen</code> 取代原来的 <code>forever #1ns</code>。独立自测不依赖 AXI VIP：<code>make clk_tb</code>。</div>
+
+    <h2 id="arch">2. 模块结构</h2>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 340" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="clk_gen_frac 结构">
+        <rect width="1040" height="340" fill="#fffcf6"/>
+        <rect x="20" y="24" width="200" height="88" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="120" y="54" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">配置口</text>
+        <text x="120" y="76" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">freq / duty / jitter</text>
+        <text x="120" y="96" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">clk_gen_if</text>
+
+        <rect x="260" y="24" width="240" height="88" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="380" y="54" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">Q32 换算</text>
+        <text x="380" y="76" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">phase_inc_base</text>
+        <text x="380" y="96" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">duty_thr_base</text>
+
+        <rect x="540" y="24" width="220" height="88" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="650" y="54" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">LFSR 32</text>
+        <text x="650" y="72" text-anchor="middle" font-size="10" fill="#5c564c" font-family="Segoe UI, sans-serif">Linear Feedback Shift Register</text>
+        <text x="650" y="88" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">均匀 [−amp, +amp]</text>
+        <text x="650" y="104" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">x^32+x^22+x^2+x+1</text>
+
+        <rect x="800" y="24" width="220" height="88" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="910" y="54" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">本周期有效值</text>
+        <text x="910" y="76" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">phase_inc_eff</text>
+        <text x="910" y="96" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">duty_thr_eff</text>
+
+        <path d="M220 68 H252" stroke="#1c1915" stroke-width="1.5" marker-end="url(#a)"/>
+        <path d="M500 68 H532" stroke="#1c1915" stroke-width="1.5" marker-end="url(#a)"/>
+        <path d="M760 68 H792" stroke="#1c1915" stroke-width="1.5" marker-end="url(#a)"/>
+
+        <rect x="80" y="150" width="420" height="160" rx="10" fill="#f8e6dc" stroke="#b5471a" stroke-width="1.6"/>
+        <text x="290" y="180" text-anchor="middle" font-size="15" font-weight="700" font-family="Segoe UI, sans-serif">FINE_EDGE=1 · VIP 默认</text>
+        <text x="290" y="206" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">T = 2³² / inc × T_ref</text>
+        <text x="290" y="226" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">high = T × thr / 2³²</text>
+        <text x="290" y="252" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Consolas, monospace">#(high_ps) / #(low_ps)</text>
+        <text x="290" y="276" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">边沿任意 ps，无 4 GHz 参考</text>
+        <text x="290" y="296" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Segoe UI, sans-serif">只在周期边界改 inc/thr，周期内无毛刺</text>
+
+        <rect x="540" y="150" width="420" height="160" rx="10" fill="#e8ebf4" stroke="#4a5a8a" stroke-width="1.6"/>
+        <text x="750" y="180" text-anchor="middle" font-size="15" font-weight="700" font-family="Segoe UI, sans-serif">FINE_EDGE=0 · 数字 NCO</text>
+        <text x="750" y="206" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">phase_acc &lt;= acc + inc  （回绕）</text>
+        <text x="750" y="226" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Consolas, monospace">clk_out = (acc &lt; duty_thr)</text>
+        <text x="750" y="252" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">边沿锁在 ref clk，量子 250 ps @4 GHz</text>
+        <text x="750" y="276" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">可综合；小数频率会有 3/4 拍拍频</text>
+        <text x="750" y="296" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Segoe UI, sans-serif">standalone TB 里 u_nco 对照</text>
+
+        <path d="M910 112 V150" stroke="#1f4d3a" stroke-width="1.3" marker-end="url(#a)"/>
+        <path d="M290 112 V150" stroke="#b5471a" stroke-width="1.3" marker-end="url(#a)"/>
+        <defs>
+          <marker id="a" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#1c1915"/></marker>
+        </defs>
+      </svg>
+      <p class="cap">黄框是 <strong>LFSR</strong>（Linear Feedback Shift Register，线性反馈移位寄存器），抖动的伪随机源，细节见 <a href="#lfsr">§3</a>。两种输出只是把同一套 Q32 数字变成边沿的方式不同。</p>
+    </div>
+
+    <h2 id="lfsr">3. LFSR 32：Linear Feedback Shift Register</h2>
+    <p><strong>LFSR</strong> 的英语全称是 <em>Linear Feedback Shift Register</em>（线性反馈移位寄存器）。本模块用一颗 32 位 LFSR 当抖动的 <strong>PRNG</strong>（<em>Pseudo-Random Number Generator</em>，伪随机数发生器），而不是 <code>$random</code>。同样的种子走出同样的序列，所以 <code>make clk_tb</code> 的周期表可以和 RTL 对上；综合成数字 NCO 时也不需要仿真器专有的随机系统任务。</p>
+    <table>
+      <thead><tr><th>缩写</th><th>英语全称</th><th>本文里指什么</th></tr></thead>
+      <tbody>
+        <tr><td><strong>LFSR</strong></td><td>Linear Feedback Shift Register</td><td>32 位线性反馈移位寄存器，抖动随机源</td></tr>
+        <tr><td><strong>PRNG</strong></td><td>Pseudo-Random Number Generator</td><td>伪随机数发生器；LFSR 是其中一种</td></tr>
+        <tr><td><strong>Fibonacci LFSR</strong></td><td>Fibonacci Linear Feedback Shift Register</td><td>多抽头异或后写入 LSB 的实现结构（本模块）</td></tr>
+        <tr><td><strong>Galois LFSR</strong></td><td>Galois Linear Feedback Shift Register</td><td>另一种结构：XOR 打在移位路径上；本文不用</td></tr>
+        <tr><td><strong>NCO</strong></td><td>Numerically Controlled Oscillator</td><td>数控振荡器，即相位累加器合成时钟</td></tr>
+        <tr><td><strong>DDS</strong></td><td>Direct Digital Synthesis</td><td>直接数字频率合成；NCO 是其核心</td></tr>
+        <tr><td><strong>GF(2)</strong></td><td>Galois Field of two elements</td><td>二元域，LFSR 反馈在 \(\mathrm{GF}(2)\) 上做异或</td></tr>
+      </tbody>
+    </table>
+
+    <h3>它是什么</h3>
+    <p>每个时钟（FINE 模式：每个<strong>输出</strong>周期一次）把 32 bit 状态左移 1 位，空出来的 LSB 填入若干抽头的异或。这是 <strong>Fibonacci LFSR</strong>（斐波那契型），不是 Galois 型。特征多项式与 RTL 注释一致：</p>
+    <div class="eqs">
+      <p class="eq-cap">特征多项式（本原多项式，最大周期 \(2^{32}-1\)）</p>
+      <div>\[
+        p(x)=x^{32}+x^{22}+x^{2}+x+1 \in \mathrm{GF}(2)[x]
+      \]</div>
+      <p class="eq-cap">递推。\(s[31]\) 是当前 MSB，新比特进 LSB</p>
+      <div>\[
+        s_{t+1}
+          = \bigl\{s_t[30:0],\;
+            s_t[31]\oplus s_t[21]\oplus s_t[1]\oplus s_t[0]\bigr\}
+      \]</div>
+    </div>
+    <pre><code>function automatic logic [31:0] lfsr_next(input logic [31:0] s);
+    return {s[30:0], s[31] ^ s[21] ^ s[1] ^ s[0]};
+endfunction</code></pre>
+
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 220" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="32 位 Fibonacci LFSR 抽头">
+        <rect width="1040" height="220" fill="#fffcf6"/>
+        <text x="20" y="24" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">Fibonacci LFSR · 左移 1 bit · 抽头 31 / 21 / 1 / 0 异或 → 新 LSB</text>
+        <!-- bit boxes -->
+        <rect x="40" y="48" width="70" height="48" rx="6" fill="#f8e6dc" stroke="#b5471a" stroke-width="1.6"/>
+        <text x="75" y="68" text-anchor="middle" font-size="12" font-weight="700" font-family="Consolas, monospace">[31]</text>
+        <text x="75" y="86" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">MSB</text>
+        <rect x="118" y="48" width="56" height="48" rx="6" fill="#f3eee4" stroke="#ddd4c4"/>
+        <text x="146" y="76" text-anchor="middle" font-size="12" font-family="Consolas, monospace">[30]</text>
+        <text x="186" y="76" font-size="18" fill="#8a8173" font-family="Segoe UI, sans-serif">…</text>
+        <rect x="220" y="48" width="70" height="48" rx="6" fill="#f8e6dc" stroke="#b5471a" stroke-width="1.6"/>
+        <text x="255" y="76" text-anchor="middle" font-size="12" font-weight="700" font-family="Consolas, monospace">[21]</text>
+        <text x="302" y="76" font-size="18" fill="#8a8173" font-family="Segoe UI, sans-serif">…</text>
+        <rect x="340" y="48" width="56" height="48" rx="6" fill="#f3eee4" stroke="#ddd4c4"/>
+        <text x="368" y="76" text-anchor="middle" font-size="12" font-family="Consolas, monospace">[2]</text>
+        <rect x="404" y="48" width="70" height="48" rx="6" fill="#f8e6dc" stroke="#b5471a" stroke-width="1.6"/>
+        <text x="439" y="76" text-anchor="middle" font-size="12" font-weight="700" font-family="Consolas, monospace">[1]</text>
+        <rect x="482" y="48" width="70" height="48" rx="6" fill="#f8e6dc" stroke="#b5471a" stroke-width="1.6"/>
+        <text x="517" y="68" text-anchor="middle" font-size="12" font-weight="700" font-family="Consolas, monospace">[0]</text>
+        <text x="517" y="86" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">LSB</text>
+        <!-- XOR -->
+        <rect x="700" y="40" width="90" height="64" rx="32" fill="#e8ebf4" stroke="#4a5a8a" stroke-width="1.6"/>
+        <text x="745" y="78" text-anchor="middle" font-size="18" font-weight="700" font-family="Segoe UI, sans-serif">⊕</text>
+        <path d="M75 96 V130 H745 V104" fill="none" stroke="#b5471a" stroke-width="1.3"/>
+        <path d="M255 96 V118 H745" fill="none" stroke="#b5471a" stroke-width="1.3"/>
+        <path d="M439 96 V124 H745" fill="none" stroke="#b5471a" stroke-width="1.3"/>
+        <path d="M517 96 V130 H700" fill="none" stroke="#b5471a" stroke-width="1.3"/>
+        <path d="M790 72 H860" stroke="#1f4d3a" stroke-width="1.5"/>
+        <polygon points="860,72 848,66 848,78" fill="#1f4d3a"/>
+        <text x="870" y="68" font-size="12" fill="#1f4d3a" font-family="Segoe UI, sans-serif">新 LSB</text>
+        <text x="870" y="86" font-size="11" fill="#5c564c" font-family="Consolas, monospace">下一拍 s[0]</text>
+        <text x="40" y="168" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">整组 {s[30:0], 新LSB} 就是下一状态。箭头方向：左移，MSB 被挤出后参与反馈。</text>
+        <text x="40" y="190" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">全 0 是吸收态（反馈仍是 0）。种子 DEAD_BEEF ≠ 0，本原多项式下不会走进全 0。</text>
+        <text x="40" y="212" font-size="12" fill="#8a8173" font-family="Consolas, monospace">周期 2³²−1 = 4,294,967,295 拍后才重复</text>
+      </svg>
+      <p class="cap">橙框是抽头。多项式次数比位下标大 1：\(x^{k+1}\leftrightarrow s[k]\)，见下面推导。</p>
+    </div>
+
+    <h3>为什么是 \(s[31]\oplus s[21]\oplus s[1]\oplus s[0]\)</h3>
+    <p>分两件事：<strong>（1）这四个下标怎样对应 \(p(x)\)；（2）为什么选这一条 \(p(x)\)，而不是别的抽头组合。</strong></p>
+
+    <h4>（1）左移 Fibonacci：位下标 = 多项式次数 − 1</h4>
+    <p>记 \(a_t=s_t[0]\) 为每一拍新写入的 LSB。左移一次后，原来的 LSB 跑到 [1]，再一拍到 [2]……所以任意时刻</p>
+    <div class="eqs">
+      <div>\[
+        s_t[k] = a_{t-k}\qquad (k=0,1,\ldots,31)
+      \]</div>
+      <p class="eq-cap">RTL 的新 LSB 是四个抽头的异或</p>
+      <div>\[
+        a_{t+1}
+          = s_t[31]\oplus s_t[21]\oplus s_t[1]\oplus s_t[0]
+          = a_{t-31}\oplus a_{t-21}\oplus a_{t-1}\oplus a_{t}
+      \]</div>
+      <p class="eq-cap">搬到同一拍 \(a_{t+1}\) 上，延迟算子 \(D a_{t+1}=a_t\)</p>
+      <div>\[
+        \bigl(1 + D + D^{2} + D^{22} + D^{32}\bigr)a_{t+1}=0
+      \]</div>
+      <p class="eq-cap">特征多项式（\(D\) 换成不定元 \(x\)）</p>
+      <div>\[
+        p(x)=1+x+x^{2}+x^{22}+x^{32}
+          = x^{32}+x^{22}+x^{2}+x+1
+      \]</div>
+    </div>
+    <p>对照延迟和位号：\(D^{k+1}a_{t+1}=a_{t-k}=s_t[k]\)，因此</p>
+    <table>
+      <thead><tr><th>\(p(x)\) 的项</th><th>延迟</th><th>对应的寄存器位</th></tr></thead>
+      <tbody>
+        <tr><td>\(1\)</td><td>0（刚算出来的新比特）</td><td>下一拍的 <code>s[0]</code>，不是抽头</td></tr>
+        <tr><td>\(x\)</td><td>1</td><td><code>s[0]</code></td></tr>
+        <tr><td>\(x^2\)</td><td>2</td><td><code>s[1]</code></td></tr>
+        <tr><td>\(x^{22}\)</td><td>22</td><td><code>s[21]</code></td></tr>
+        <tr><td>\(x^{32}\)</td><td>32</td><td><code>s[31]</code>（本拍被移出的 MSB）</td></tr>
+      </tbody>
+    </table>
+    <p>所以 <code>{s[30:0], s[31]^s[21]^s[1]^s[0]}</code> 不是随便挑的四根线，而是 \(p(x)=x^{32}+x^{22}+x^{2}+x+1\) 在「左移、新比特进 LSB」这种接法下的唯一抽头集合。位号比次数少 1，是因为 LSB 叫 [0]，但它已经在寄存器里待了 1 拍。</p>
+    <div class="note">如果改成<strong>右移</strong>、新比特进 MSB，同一条多项式的抽头下标会反过来（变成 [0]、[10]、[30]、[31] 一类）。看论文或 Xilinx 表时先确认移位方向，不要把两套编号混用。</div>
+
+    <h4>（2）为什么是这一条多项式：本原 ⇒ 周期最长</h4>
+    <p>32 位线性反馈能写成 \(\mathbf{s}_{t+1}=A\mathbf{s}_t\)，\(A\in\mathrm{GF}(2)^{32\times 32}\)。状态序列的周期由 \(A\) 的极小多项式决定。要使非零种子走遍全部 \(2^{32}-1\) 个非零状态，充要条件是 \(p(x)\) 为 <strong>本原多项式</strong>（primitive polynomial）：</p>
+    <ol>
+      <li><strong>不可约</strong>：在 \(\mathrm{GF}(2)[x]\) 上不能再因式分解。否则状态空间裂成不变子空间，有的种子永远走不满。</li>
+      <li><strong>阶为 \(2^{32}-1\)</strong>：使 \(p(x)\mid x^k-1\) 的最小正整数 \(k\) 等于 \(2^{32}-1\)。等价于 \(p\) 的根是 \(\mathrm{GF}(2^{32})^\times\) 的生成元。</li>
+    </ol>
+    <p>\(x^{32}+x^{22}+x^{2}+x+1\) 是文献里常用的 32 次本原多项式（Xilinx XAPP052、Wikipedia primitive polynomial 表都有）。它还是<strong>五项式</strong>（pentanomial）：只有 5 个非零系数，反馈 XOR 只要 4 个输入，面积和延迟都小。32 次本原多项式有 \(\varphi(2^{32}-1)/32\) 条，换一条同样本原的多项式（例如 \(x^{32}+x^{7}+x^{5}+x^{3}+x^{2}+x+1\)）周期一样长，只是序列不同。</p>
+    <p>若抽头随便改，例如漏掉 <code>s[1]</code> 变成 \(x^{32}+x^{22}+x^{2}+1=(x^{16}+x^{11}+x+1)^2\)，多项式可约，周期会短一截，抖动会提前重复。</p>
+
+    <h3>种子与前几拍</h3>
+    <p>复位（以及 <code>enable=0</code>）时 <code>lfsr &lt;= 32'hDEAD_BEEF</code>。FINE 模式是<strong>先用当前值算抖动，再移位</strong>，所以第一拍抖动就由 <code>DEAD_BEEF</code> 决定：</p>
+    <table>
+      <thead><tr><th>拍</th><th>用到的 LFSR</th><th>下一步（左移 ⊕ 反馈）</th></tr></thead>
+      <tbody>
+        <tr><td>0</td><td><code>32'hDEAD_BEEF</code></td><td><code>32'hBD5B_7DDE</code></td></tr>
+        <tr><td>1</td><td><code>32'hBD5B_7DDE</code></td><td><code>32'h7AB6_FBBC</code></td></tr>
+        <tr><td>2</td><td><code>32'h7AB6_FBBC</code></td><td><code>32'hF56D_F779</code></td></tr>
+        <tr><td>3</td><td><code>32'hF56D_F779</code></td><td><code>32'hEADB_EEF3</code></td></tr>
+        <tr><td>4</td><td><code>32'hEADB_EEF3</code></td><td><code>32'hD5B7_DDE7</code></td></tr>
+      </tbody>
+    </table>
+    <p>这就是第 10 节波形表能和 <code>make clk_tb</code> 对上的原因：种子固定、步进固定。</p>
+
+    <h3>从 32 bit 随机数到 \([-\mathrm{amp},+\mathrm{amp}]\)</h3>
+    <p>LFSR 的值近似均匀分布在 \(1\ldots 2^{32}-1\)。抖动需要的是整数偏移 \(\mathrm{off}\in[-\mathrm{amp},+\mathrm{amp}]\)，一共 \(2\cdot\mathrm{amp}+1\) 个点。RTL 用取模再平移：</p>
+    <div class="eqs">
+      <div>\[
+        \mathrm{span}=2\cdot\mathrm{amp}+1,\qquad
+        r = s \bmod \mathrm{span},\qquad
+        \mathrm{off}=r-\mathrm{amp}
+      \]</div>
+      <p class="eq-cap">再加回基数并夹紧，避免周期或高电平变成 0</p>
+      <div>\[
+        y=\operatorname{clamp}(\mathrm{base}+\mathrm{off},\,1,\,2^{W}-1)
+      \]</div>
+    </div>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 356" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="LFSR 映射  ·  均匀分布  U[−amp, +amp]">
+        <rect width="1040" height="356" fill="#fffcf6"/>
+        <text x="20" y="22" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">LFSR 映射  ·  均匀分布  U[−amp, +amp]</text>
+      <rect x="78" y="52" width="912" height="226" fill="#fffdf9" stroke="#ddd4c4"/>
+      <line x1="106.5" y1="52" x2="106.5" y2="278" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="106.5" y1="278" x2="106.5" y2="283" stroke="#5c564c"/>
+      <text x="106.5" y="296" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-1.5</text>
+      <line x1="249.0" y1="52" x2="249.0" y2="278" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="249.0" y1="278" x2="249.0" y2="283" stroke="#5c564c"/>
+      <text x="249.0" y="296" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-1</text>
+      <line x1="391.5" y1="52" x2="391.5" y2="278" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="391.5" y1="278" x2="391.5" y2="283" stroke="#5c564c"/>
+      <text x="391.5" y="296" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-0.5</text>
+      <line x1="534.0" y1="52" x2="534.0" y2="278" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="534.0" y1="278" x2="534.0" y2="283" stroke="#5c564c"/>
+      <text x="534.0" y="296" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0</text>
+      <line x1="676.5" y1="52" x2="676.5" y2="278" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="676.5" y1="278" x2="676.5" y2="283" stroke="#5c564c"/>
+      <text x="676.5" y="296" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0.5</text>
+      <line x1="819.0" y1="52" x2="819.0" y2="278" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="819.0" y1="278" x2="819.0" y2="283" stroke="#5c564c"/>
+      <text x="819.0" y="296" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">1</text>
+      <line x1="961.5" y1="52" x2="961.5" y2="278" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="961.5" y1="278" x2="961.5" y2="283" stroke="#5c564c"/>
+      <text x="961.5" y="296" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">1.5</text>
+      <line x1="78" y1="278.0" x2="990" y2="278.0" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="73" y1="278.0" x2="78" y2="278.0" stroke="#5c564c"/>
+      <text x="70" y="282.0" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0</text>
+      <line x1="78" y1="211.5" x2="990" y2="211.5" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="73" y1="211.5" x2="78" y2="211.5" stroke="#5c564c"/>
+      <text x="70" y="215.5" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0.25</text>
+      <line x1="78" y1="145.1" x2="990" y2="145.1" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="73" y1="145.1" x2="78" y2="145.1" stroke="#5c564c"/>
+      <text x="70" y="149.1" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0.5</text>
+      <line x1="78" y1="78.6" x2="990" y2="78.6" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="73" y1="78.6" x2="78" y2="78.6" stroke="#5c564c"/>
+      <text x="70" y="82.6" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0.75</text>
+      <line x1="78" y1="278" x2="990" y2="278" stroke="#1c1915" stroke-width="1.2"/>
+      <line x1="78" y1="52" x2="78" y2="278" stroke="#1c1915" stroke-width="1.2"/>
+      <text x="534" y="314" text-anchor="middle" font-size="12" fill="#1c1915" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">off / amp    （归一化到抖动幅度）</text>
+      <text x="18" y="165" text-anchor="middle" font-size="12" fill="#1c1915" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif" transform="rotate(-90 18 165)">pdf</text>
+        <rect x="249.00" y="145.06" width="570.00" height="132.94" fill="#1f4d3a" fill-opacity="0.28" stroke="#1f4d3a" stroke-width="2"/>
+        <line x1="249.0" y1="145.1" x2="249.0" y2="278.0" stroke="#1f4d3a" stroke-opacity="0.25" stroke-width="1"/>
+        <line x1="277.5" y1="145.1" x2="277.5" y2="278.0" stroke="#1f4d3a" stroke-opacity="0.25" stroke-width="1"/>
+        <line x1="306.0" y1="145.1" x2="306.0" y2="278.0" stroke="#1f4d3a" stroke-opacity="0.25" stroke-width="1"/>
+        <line x1="334.5" y1="145.1" x2="334.5" y2="278.0" stroke="#1f4d3a" stroke-opacity="0.25" stroke-width="1"/>
+        <line x1="363.0" y1="145.1" x2="363.0" y2="278.0" stroke="#1f4d3a" stroke-opacity="0.25" stroke-width="1"/>
+        <line x1="391.5" y1="145.1" x2="391.5" y2="278.0" stroke="#1f4d3a" stroke-opacity="0.25" stroke-width="1"/>
+        <line x1="420.0" y1="145.1" x2="420.0" y2="278.0" stroke="#1f4d3a" stroke-opacity="0.25" stroke-width="1"/>
+        <line x1="448.5" y1="145.1" x2="448.5" y2="278.0" stroke="#1f4d3a" stroke-opacity="0.25" stroke-width="1"/>
+        <line x1="477.0" y1="145.1" x2="477.0" y2="278.0" stroke="#1f4d3a" stroke-opacity="0.25" stroke-width="1"/>
+        <line x1="505.5" y1="145.1" x2="505.5" y2="278.0" stroke="#1f4d3a" stroke-opacity="0.25" stroke-width="1"/>
+        <line x1="534.0" y1="145.1" x2="534.0" y2="278.0" stroke="#1f4d3a" stroke-opacity="0.25" stroke-width="1"/>
+        <line x1="562.5" y1="145.1" x2="562.5" y2="278.0" stroke="#1f4d3a" stroke-opacity="0.25" stroke-width="1"/>
+        <line x1="591.0" y1="145.1" x2="591.0" y2="278.0" stroke="#1f4d3a" stroke-opacity="0.25" stroke-width="1"/>
+        <line x1="619.5" y1="145.1" x2="619.5" y2="278.0" stroke="#1f4d3a" stroke-opacity="0.25" stroke-width="1"/>
+        <line x1="648.0" y1="145.1" x2="648.0" y2="278.0" stroke="#1f4d3a" stroke-opacity="0.25" stroke-width="1"/>
+        <line x1="676.5" y1="145.1" x2="676.5" y2="278.0" stroke="#1f4d3a" stroke-opacity="0.25" stroke-width="1"/>
+        <line x1="705.0" y1="145.1" x2="705.0" y2="278.0" stroke="#1f4d3a" stroke-opacity="0.25" stroke-width="1"/>
+        <line x1="733.5" y1="145.1" x2="733.5" y2="278.0" stroke="#1f4d3a" stroke-opacity="0.25" stroke-width="1"/>
+        <line x1="762.0" y1="145.1" x2="762.0" y2="278.0" stroke="#1f4d3a" stroke-opacity="0.25" stroke-width="1"/>
+        <line x1="790.5" y1="145.1" x2="790.5" y2="278.0" stroke="#1f4d3a" stroke-opacity="0.25" stroke-width="1"/>
+        <line x1="819.0" y1="145.1" x2="819.0" y2="278.0" stroke="#1f4d3a" stroke-opacity="0.25" stroke-width="1"/>
+        <text x="534.0" y="135.1" text-anchor="middle" font-size="13" font-weight="700" fill="#1f4d3a" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">1 / (2·amp+1)  每个整数 off 等概率</text>
+        <text x="249.0" y="266.0" text-anchor="middle" font-size="12" fill="#1c1915" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">−amp</text>
+        <text x="819.0" y="266.0" text-anchor="middle" font-size="12" fill="#1c1915" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">+amp</text>
+        <text x="78" y="338" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">off = (s mod span) − amp，span=2·amp+1。长序列下每个格子出现次数几乎一样，所以是均匀分布，不是钟形。</text>
+      </svg>
+      <p class="cap">LFSR 取模再平移之后，每个整数偏移出现次数几乎一样，pdf 是平顶矩形。没有钟形、没有稀有事件，这就是后面说「不是高斯」的几何意义。</p>
+    </div>
+
+    <p><code>amp=0</code>（<code>jitter_pct=0</code> 或基数太小乘完变 0）时直接返回 <code>base</code>，等价于关掉抖动。</p>
+    <p>mode 2 不用原始 \(s\)，而用 \(s \oplus \mathtt{32'hA5A5\_A5A5}\)。这样周期抖动和占空比抖动即使共用同一个 LFSR 步进，看到的也是两条去相关的序列。</p>
+
+    <h3>什么时候走一步</h3>
+    <table>
+      <thead><tr><th>模式</th><th>LFSR 时钟</th><th>采样时刻</th></tr></thead>
+      <tbody>
+        <tr><td><code>FINE_EDGE=1</code>（VIP）</td><td>每个输出周期一次</td><td>该周期的 <code>#(high)/#(low)</code> 之前</td></tr>
+        <tr><td><code>FINE_EDGE=0</code>（数字 NCO）</td><td>每个参考时钟</td><td>仅 <code>phase_acc</code> 回绕那一拍更新 <code>inc_eff</code> / <code>thr_eff</code></td></tr>
+      </tbody>
+    </table>
+    <p>两种情况下，周期<em>中间</em>都不会改参数，所以 <code>clk_out</code> 不会在高电平里出毛刺。</p>
+
+    <h3>它不是什么</h3>
+    <ul>
+      <li><strong>不是密码学 RNG</strong>（Random Number Generator）。32 bit 状态完全可预测，只用来做可重复的激励。</li>
+      <li><strong>不是高斯相位噪声</strong>。映射是均匀的 \(\mathcal{U}[-\mathrm{amp},+\mathrm{amp}]\)。真实 4 nm PLL 的随机抖动要用 Verilog-AMS / <code>$dist_normal</code>，见 <a href="#pllrms">§4</a>。</li>
+      <li><strong>短窗口不均匀</strong>。最大周期约 43 亿拍，但前十几拍可能偏在一侧（1% 抖动开头连续偏负就是例子）。扫容限时把仿真拉长，或以后把种子做成 plusarg。</li>
+    </ul>
+    <div class="note">本原多项式保证非零种子下遍历全部 \(2^{32}-1\) 个非零状态。不要把种子改成 <code>0</code>：全 0 会锁死，后面所有抖动偏移都是 0。</div>
+
+    <h2 id="pllrms">4. 4 nm PLL 的 RMS 抖动、Verilog-AMS 与 <code>$dist_normal</code></h2>
+    <p>这句话是在说：硅上 PLL 的随机抖动，和 <code>clk_gen_frac</code> 里 LFSR 抽的 ±1% 偏移，是<strong>两类完全不同的东西</strong>。硅上那档幅度是<strong>几百飞秒</strong>，分布近似<strong>高斯</strong>，频谱由相位噪声 \(L(f)\) 决定。要验证时钟质量（而不是 LLC 数字功能），得换成模拟行为模型，或至少用 <code>$dist_normal</code> 去调边沿。下面把这句话拆开。</p>
+    <table>
+      <thead><tr><th>缩写 / 符号</th><th>英语全称</th><th>本文里指什么</th></tr></thead>
+      <tbody>
+        <tr><td><strong>RMS</strong></td><td>Root Mean Square</td><td>均方根；时间抖动的标准差 \(\sigma_t\)</td></tr>
+        <tr><td><strong>RJ</strong></td><td>Random Jitter</td><td>随机抖动，通常 \(\Delta t\sim\mathcal{N}(0,\sigma^2)\)</td></tr>
+        <tr><td><strong>DJ</strong></td><td>Deterministic Jitter</td><td>确定性抖动：电源纹波、串扰、SSC；有界、可重复</td></tr>
+        <tr><td><strong>PLL</strong></td><td>Phase-Locked Loop</td><td>锁相环；4 nm 上常见 LC / ring / 全数字三类</td></tr>
+        <tr><td><strong>Verilog-AMS</strong></td><td>Verilog Analog/Mixed-Signal</td><td>Accellera 模拟+数字混合扩展</td></tr>
+        <tr><td><strong>Verilog-A</strong></td><td>Verilog Analog</td><td>AMS 的纯模拟子集；写 VCO / 噪声源</td></tr>
+        <tr><td><code>$dist_normal</code></td><td>IEEE 1364 normal distribution</td><td>按高斯抽整数的系统函数</td></tr>
+        <tr><td><strong>Box–Muller</strong></td><td>Box–Muller transform</td><td>两个均匀随机数变成一个标准正态</td></tr>
+        <tr><td><strong>co-sim</strong></td><td>mixed-signal co-simulation</td><td>数字 DUT + AMS 时钟源一起跑</td></tr>
+      </tbody>
+    </table>
+
+    <h3 id="pllrms-rms">RMS 抖动是什么</h3>
+    <p><strong>RMS</strong> 的英语全称是 <em>Root Mean Square</em>（均方根）。把每个周期相对理想边沿的时间误差 \(\Delta t_i\) 做成统计量：</p>
+    <div class="eqs">
+      <div>\[
+        \sigma_{\mathrm{RMS}}
+          =\sqrt{\frac{1}{N}\sum_{i=1}^{N}(\Delta t_i-\overline{\Delta t})^{2}}
+      \]</div>
+      <p class="eq-cap">随机抖动（RJ, Random Jitter）通常当作零均值高斯 \(\Delta t\sim\mathcal{N}(0,\sigma^2)\)</p>
+      <p class="eq-cap">概率密度（pdf）</p>
+      <div>\[
+        f(\Delta t)
+          =rac{1}{\sigma\sqrt{2\pi}}
+           \exp\Bigl(-rac{\Delta t^{2}}{2\sigma^{2}}\Bigr)
+      \]</div>
+    </div>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 368" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="标准正态 pdf  ·  N(0, σ²)  ·  68 / 95 / 99.7 规则">
+        <rect width="1040" height="368" fill="#fffcf6"/>
+        <text x="20" y="22" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">标准正态 pdf  ·  N(0, σ²)  ·  68 / 95 / 99.7 规则</text>
+      <rect x="78" y="48" width="912" height="244" fill="#fffdf9" stroke="#ddd4c4"/>
+      <line x1="99.7" y1="48" x2="99.7" y2="292" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="99.7" y1="292" x2="99.7" y2="297" stroke="#5c564c"/>
+      <text x="99.7" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-4</text>
+      <line x1="208.3" y1="48" x2="208.3" y2="292" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="208.3" y1="292" x2="208.3" y2="297" stroke="#5c564c"/>
+      <text x="208.3" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-3</text>
+      <line x1="316.9" y1="48" x2="316.9" y2="292" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="316.9" y1="292" x2="316.9" y2="297" stroke="#5c564c"/>
+      <text x="316.9" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-2</text>
+      <line x1="425.4" y1="48" x2="425.4" y2="292" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="425.4" y1="292" x2="425.4" y2="297" stroke="#5c564c"/>
+      <text x="425.4" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-1</text>
+      <line x1="534.0" y1="48" x2="534.0" y2="292" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="534.0" y1="292" x2="534.0" y2="297" stroke="#5c564c"/>
+      <text x="534.0" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0</text>
+      <line x1="642.6" y1="48" x2="642.6" y2="292" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="642.6" y1="292" x2="642.6" y2="297" stroke="#5c564c"/>
+      <text x="642.6" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">1</text>
+      <line x1="751.1" y1="48" x2="751.1" y2="292" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="751.1" y1="292" x2="751.1" y2="297" stroke="#5c564c"/>
+      <text x="751.1" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">2</text>
+      <line x1="859.7" y1="48" x2="859.7" y2="292" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="859.7" y1="292" x2="859.7" y2="297" stroke="#5c564c"/>
+      <text x="859.7" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">3</text>
+      <line x1="968.3" y1="48" x2="968.3" y2="292" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="968.3" y1="292" x2="968.3" y2="297" stroke="#5c564c"/>
+      <text x="968.3" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">4</text>
+      <line x1="78" y1="292.0" x2="990" y2="292.0" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="73" y1="292.0" x2="78" y2="292.0" stroke="#5c564c"/>
+      <text x="70" y="296.0" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0</text>
+      <line x1="78" y1="237.8" x2="990" y2="237.8" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="73" y1="237.8" x2="78" y2="237.8" stroke="#5c564c"/>
+      <text x="70" y="241.8" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0.1</text>
+      <line x1="78" y1="183.6" x2="990" y2="183.6" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="73" y1="183.6" x2="78" y2="183.6" stroke="#5c564c"/>
+      <text x="70" y="187.6" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0.2</text>
+      <line x1="78" y1="129.3" x2="990" y2="129.3" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="73" y1="129.3" x2="78" y2="129.3" stroke="#5c564c"/>
+      <text x="70" y="133.3" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0.3</text>
+      <line x1="78" y1="75.1" x2="990" y2="75.1" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="73" y1="75.1" x2="78" y2="75.1" stroke="#5c564c"/>
+      <text x="70" y="79.1" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0.4</text>
+      <line x1="78" y1="292" x2="990" y2="292" stroke="#1c1915" stroke-width="1.2"/>
+      <line x1="78" y1="48" x2="78" y2="292" stroke="#1c1915" stroke-width="1.2"/>
+      <text x="534" y="328" text-anchor="middle" font-size="12" fill="#1c1915" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">Δt / σ   （横轴以 σ 为单位）</text>
+      <text x="18" y="170" text-anchor="middle" font-size="12" fill="#1c1915" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif" transform="rotate(-90 18 170)">pdf  f(Δt)</text>
+        <path d="M426.84,292.00 L426.84,159.09 L429.12,156.34 L431.40,153.59 L433.68,150.85 L435.96,148.11 L438.24,145.39 L440.52,142.68 L442.80,139.99 L445.08,137.32 L447.36,134.67 L449.64,132.05 L451.92,129.45 L454.20,126.89 L456.48,124.36 L458.76,121.86 L461.04,119.41 L463.32,116.99 L465.60,114.62 L467.88,112.30 L470.16,110.03 L472.44,107.81 L474.72,105.64 L477.00,103.53 L479.28,101.49 L481.56,99.50 L483.84,97.58 L486.12,95.73 L488.40,93.95 L490.68,92.24 L492.96,90.60 L495.24,89.04 L497.52,87.56 L499.80,86.15 L502.08,84.83 L504.36,83.60 L506.64,82.45 L508.92,81.38 L511.20,80.40 L513.48,79.51 L515.76,78.72 L518.04,78.01 L520.32,77.39 L522.60,76.87 L524.88,76.45 L527.16,76.11 L529.44,75.88 L531.72,75.73 L534.00,75.68 L536.28,75.73 L538.56,75.88 L540.84,76.11 L543.12,76.45 L545.40,76.87 L547.68,77.39 L549.96,78.01 L552.24,78.72 L554.52,79.51 L556.80,80.40 L559.08,81.38 L561.36,82.45 L563.64,83.60 L565.92,84.83 L568.20,86.15 L570.48,87.56 L572.76,89.04 L575.04,90.60 L577.32,92.24 L579.60,93.95 L581.88,95.73 L584.16,97.58 L586.44,99.50 L588.72,101.49 L591.00,103.53 L593.28,105.64 L595.56,107.81 L597.84,110.03 L600.12,112.30 L602.40,114.62 L604.68,116.99 L606.96,119.41 L609.24,121.86 L611.52,124.36 L613.80,126.89 L616.08,129.45 L618.36,132.05 L620.64,134.67 L622.92,137.32 L625.20,139.99 L627.48,142.68 L629.76,145.39 L632.04,148.11 L634.32,150.85 L636.60,153.59 L638.88,156.34 L641.16,159.09 L641.16,292.00 Z" fill="#b5471a" fill-opacity="0.28"/>
+        <path d="M317.40,292.00 L317.40,262.43 L319.68,261.17 L321.96,259.88 L324.24,258.54 L326.52,257.16 L328.80,255.74 L331.08,254.28 L333.36,252.78 L335.64,251.24 L337.92,249.65 L340.20,248.02 L342.48,246.36 L344.76,244.64 L347.04,242.89 L349.32,241.09 L351.60,239.25 L353.88,237.37 L356.16,235.44 L358.44,233.48 L360.72,231.47 L363.00,229.42 L365.28,227.33 L367.56,225.20 L369.84,223.03 L372.12,220.82 L374.40,218.57 L376.68,216.29 L378.96,213.97 L381.24,211.61 L383.52,209.22 L385.80,206.79 L388.08,204.33 L390.36,201.84 L392.64,199.32 L394.92,196.77 L397.20,194.20 L399.48,191.60 L401.76,188.97 L404.04,186.33 L406.32,183.66 L408.60,180.98 L410.88,178.28 L413.16,175.56 L415.44,172.84 L417.72,170.10 L420.00,167.35 L422.28,164.60 L424.56,161.85 L424.56,292.00 Z" fill="#1f4d3a" fill-opacity="0.18"/>
+        <path d="M643.44,292.00 L643.44,161.85 L645.72,164.60 L648.00,167.35 L650.28,170.10 L652.56,172.84 L654.84,175.56 L657.12,178.28 L659.40,180.98 L661.68,183.66 L663.96,186.33 L666.24,188.97 L668.52,191.60 L670.80,194.20 L673.08,196.77 L675.36,199.32 L677.64,201.84 L679.92,204.33 L682.20,206.79 L684.48,209.22 L686.76,211.61 L689.04,213.97 L691.32,216.29 L693.60,218.57 L695.88,220.82 L698.16,223.03 L700.44,225.20 L702.72,227.33 L705.00,229.42 L707.28,231.47 L709.56,233.48 L711.84,235.44 L714.12,237.37 L716.40,239.25 L718.68,241.09 L720.96,242.89 L723.24,244.64 L725.52,246.36 L727.80,248.02 L730.08,249.65 L732.36,251.24 L734.64,252.78 L736.92,254.28 L739.20,255.74 L741.48,257.16 L743.76,258.54 L746.04,259.88 L748.32,261.17 L750.60,262.43 L750.60,292.00 Z" fill="#1f4d3a" fill-opacity="0.18"/>
+        <path d="M210.24,292.00 L210.24,289.46 L212.52,289.30 L214.80,289.13 L217.08,288.95 L219.36,288.75 L221.64,288.55 L223.92,288.34 L226.20,288.11 L228.48,287.87 L230.76,287.62 L233.04,287.36 L235.32,287.08 L237.60,286.79 L239.88,286.49 L242.16,286.16 L244.44,285.83 L246.72,285.47 L249.00,285.10 L251.28,284.71 L253.56,284.30 L255.84,283.88 L258.12,283.43 L260.40,282.96 L262.68,282.47 L264.96,281.96 L267.24,281.43 L269.52,280.87 L271.80,280.29 L274.08,279.68 L276.36,279.05 L278.64,278.39 L280.92,277.70 L283.20,276.99 L285.48,276.25 L287.76,275.48 L290.04,274.67 L292.32,273.84 L294.60,272.98 L296.88,272.08 L299.16,271.15 L301.44,270.18 L303.72,269.19 L306.00,268.15 L308.28,267.08 L310.56,265.98 L312.84,264.83 L315.12,263.65 L315.12,292.00 Z" fill="#4a5a8a" fill-opacity="0.14"/>
+        <path d="M752.88,292.00 L752.88,263.65 L755.16,264.83 L757.44,265.98 L759.72,267.08 L762.00,268.15 L764.28,269.19 L766.56,270.18 L768.84,271.15 L771.12,272.08 L773.40,272.98 L775.68,273.84 L777.96,274.67 L780.24,275.48 L782.52,276.25 L784.80,276.99 L787.08,277.70 L789.36,278.39 L791.64,279.05 L793.92,279.68 L796.20,280.29 L798.48,280.87 L800.76,281.43 L803.04,281.96 L805.32,282.47 L807.60,282.96 L809.88,283.43 L812.16,283.88 L814.44,284.30 L816.72,284.71 L819.00,285.10 L821.28,285.47 L823.56,285.83 L825.84,286.16 L828.12,286.49 L830.40,286.79 L832.68,287.08 L834.96,287.36 L837.24,287.62 L839.52,287.87 L841.80,288.11 L844.08,288.34 L846.36,288.55 L848.64,288.75 L850.92,288.95 L853.20,289.13 L855.48,289.30 L857.76,289.46 L857.76,292.00 Z" fill="#4a5a8a" fill-opacity="0.14"/>
+        <path d="M78.00,291.97 L80.28,291.97 L82.56,291.96 L84.84,291.96 L87.12,291.95 L89.40,291.95 L91.68,291.95 L93.96,291.94 L96.24,291.94 L98.52,291.93 L100.80,291.92 L103.08,291.92 L105.36,291.91 L107.64,291.90 L109.92,291.89 L112.20,291.89 L114.48,291.88 L116.76,291.87 L119.04,291.85 L121.32,291.84 L123.60,291.83 L125.88,291.82 L128.16,291.80 L130.44,291.78 L132.72,291.77 L135.00,291.75 L137.28,291.73 L139.56,291.71 L141.84,291.68 L144.12,291.66 L146.40,291.63 L148.68,291.60 L150.96,291.57 L153.24,291.54 L155.52,291.50 L157.80,291.47 L160.08,291.43 L162.36,291.38 L164.64,291.34 L166.92,291.29 L169.20,291.24 L171.48,291.18 L173.76,291.12 L176.04,291.06 L178.32,290.99 L180.60,290.92 L182.88,290.84 L185.16,290.76 L187.44,290.67 L189.72,290.58 L192.00,290.48 L194.28,290.38 L196.56,290.27 L198.84,290.16 L201.12,290.03 L203.40,289.90 L205.68,289.76 L207.96,289.62 L210.24,289.46 L212.52,289.30 L214.80,289.13 L217.08,288.95 L219.36,288.75 L221.64,288.55 L223.92,288.34 L226.20,288.11 L228.48,287.87 L230.76,287.62 L233.04,287.36 L235.32,287.08 L237.60,286.79 L239.88,286.49 L242.16,286.16 L244.44,285.83 L246.72,285.47 L249.00,285.10 L251.28,284.71 L253.56,284.30 L255.84,283.88 L258.12,283.43 L260.40,282.96 L262.68,282.47 L264.96,281.96 L267.24,281.43 L269.52,280.87 L271.80,280.29 L274.08,279.68 L276.36,279.05 L278.64,278.39 L280.92,277.70 L283.20,276.99 L285.48,276.25 L287.76,275.48 L290.04,274.67 L292.32,273.84 L294.60,272.98 L296.88,272.08 L299.16,271.15 L301.44,270.18 L303.72,269.19 L306.00,268.15 L308.28,267.08 L310.56,265.98 L312.84,264.83 L315.12,263.65 L317.40,262.43 L319.68,261.17 L321.96,259.88 L324.24,258.54 L326.52,257.16 L328.80,255.74 L331.08,254.28 L333.36,252.78 L335.64,251.24 L337.92,249.65 L340.20,248.02 L342.48,246.36 L344.76,244.64 L347.04,242.89 L349.32,241.09 L351.60,239.25 L353.88,237.37 L356.16,235.44 L358.44,233.48 L360.72,231.47 L363.00,229.42 L365.28,227.33 L367.56,225.20 L369.84,223.03 L372.12,220.82 L374.40,218.57 L376.68,216.29 L378.96,213.97 L381.24,211.61 L383.52,209.22 L385.80,206.79 L388.08,204.33 L390.36,201.84 L392.64,199.32 L394.92,196.77 L397.20,194.20 L399.48,191.60 L401.76,188.97 L404.04,186.33 L406.32,183.66 L408.60,180.98 L410.88,178.28 L413.16,175.56 L415.44,172.84 L417.72,170.10 L420.00,167.35 L422.28,164.60 L424.56,161.85 L426.84,159.09 L429.12,156.34 L431.40,153.59 L433.68,150.85 L435.96,148.11 L438.24,145.39 L440.52,142.68 L442.80,139.99 L445.08,137.32 L447.36,134.67 L449.64,132.05 L451.92,129.45 L454.20,126.89 L456.48,124.36 L458.76,121.86 L461.04,119.41 L463.32,116.99 L465.60,114.62 L467.88,112.30 L470.16,110.03 L472.44,107.81 L474.72,105.64 L477.00,103.53 L479.28,101.49 L481.56,99.50 L483.84,97.58 L486.12,95.73 L488.40,93.95 L490.68,92.24 L492.96,90.60 L495.24,89.04 L497.52,87.56 L499.80,86.15 L502.08,84.83 L504.36,83.60 L506.64,82.45 L508.92,81.38 L511.20,80.40 L513.48,79.51 L515.76,78.72 L518.04,78.01 L520.32,77.39 L522.60,76.87 L524.88,76.45 L527.16,76.11 L529.44,75.88 L531.72,75.73 L534.00,75.68 L536.28,75.73 L538.56,75.88 L540.84,76.11 L543.12,76.45 L545.40,76.87 L547.68,77.39 L549.96,78.01 L552.24,78.72 L554.52,79.51 L556.80,80.40 L559.08,81.38 L561.36,82.45 L563.64,83.60 L565.92,84.83 L568.20,86.15 L570.48,87.56 L572.76,89.04 L575.04,90.60 L577.32,92.24 L579.60,93.95 L581.88,95.73 L584.16,97.58 L586.44,99.50 L588.72,101.49 L591.00,103.53 L593.28,105.64 L595.56,107.81 L597.84,110.03 L600.12,112.30 L602.40,114.62 L604.68,116.99 L606.96,119.41 L609.24,121.86 L611.52,124.36 L613.80,126.89 L616.08,129.45 L618.36,132.05 L620.64,134.67 L622.92,137.32 L625.20,139.99 L627.48,142.68 L629.76,145.39 L632.04,148.11 L634.32,150.85 L636.60,153.59 L638.88,156.34 L641.16,159.09 L643.44,161.85 L645.72,164.60 L648.00,167.35 L650.28,170.10 L652.56,172.84 L654.84,175.56 L657.12,178.28 L659.40,180.98 L661.68,183.66 L663.96,186.33 L666.24,188.97 L668.52,191.60 L670.80,194.20 L673.08,196.77 L675.36,199.32 L677.64,201.84 L679.92,204.33 L682.20,206.79 L684.48,209.22 L686.76,211.61 L689.04,213.97 L691.32,216.29 L693.60,218.57 L695.88,220.82 L698.16,223.03 L700.44,225.20 L702.72,227.33 L705.00,229.42 L707.28,231.47 L709.56,233.48 L711.84,235.44 L714.12,237.37 L716.40,239.25 L718.68,241.09 L720.96,242.89 L723.24,244.64 L725.52,246.36 L727.80,248.02 L730.08,249.65 L732.36,251.24 L734.64,252.78 L736.92,254.28 L739.20,255.74 L741.48,257.16 L743.76,258.54 L746.04,259.88 L748.32,261.17 L750.60,262.43 L752.88,263.65 L755.16,264.83 L757.44,265.98 L759.72,267.08 L762.00,268.15 L764.28,269.19 L766.56,270.18 L768.84,271.15 L771.12,272.08 L773.40,272.98 L775.68,273.84 L777.96,274.67 L780.24,275.48 L782.52,276.25 L784.80,276.99 L787.08,277.70 L789.36,278.39 L791.64,279.05 L793.92,279.68 L796.20,280.29 L798.48,280.87 L800.76,281.43 L803.04,281.96 L805.32,282.47 L807.60,282.96 L809.88,283.43 L812.16,283.88 L814.44,284.30 L816.72,284.71 L819.00,285.10 L821.28,285.47 L823.56,285.83 L825.84,286.16 L828.12,286.49 L830.40,286.79 L832.68,287.08 L834.96,287.36 L837.24,287.62 L839.52,287.87 L841.80,288.11 L844.08,288.34 L846.36,288.55 L848.64,288.75 L850.92,288.95 L853.20,289.13 L855.48,289.30 L857.76,289.46 L860.04,289.62 L862.32,289.76 L864.60,289.90 L866.88,290.03 L869.16,290.16 L871.44,290.27 L873.72,290.38 L876.00,290.48 L878.28,290.58 L880.56,290.67 L882.84,290.76 L885.12,290.84 L887.40,290.92 L889.68,290.99 L891.96,291.06 L894.24,291.12 L896.52,291.18 L898.80,291.24 L901.08,291.29 L903.36,291.34 L905.64,291.38 L907.92,291.43 L910.20,291.47 L912.48,291.50 L914.76,291.54 L917.04,291.57 L919.32,291.60 L921.60,291.63 L923.88,291.66 L926.16,291.68 L928.44,291.71 L930.72,291.73 L933.00,291.75 L935.28,291.77 L937.56,291.78 L939.84,291.80 L942.12,291.82 L944.40,291.83 L946.68,291.84 L948.96,291.85 L951.24,291.87 L953.52,291.88 L955.80,291.89 L958.08,291.89 L960.36,291.90 L962.64,291.91 L964.92,291.92 L967.20,291.92 L969.48,291.93 L971.76,291.94 L974.04,291.94 L976.32,291.95 L978.60,291.95 L980.88,291.95 L983.16,291.96 L985.44,291.96 L987.72,291.97 L990.00,291.97" fill="none" stroke="#b5471a" stroke-width="2.2"/>
+        <line x1="642.6" y1="292.0" x2="642.6" y2="160.8" stroke="#b5471a" stroke-dasharray="3 3" stroke-width="1.1"/>
+        <line x1="425.4" y1="292.0" x2="425.4" y2="160.8" stroke="#b5471a" stroke-dasharray="3 3" stroke-width="1.1"/>
+        <line x1="751.1" y1="292.0" x2="751.1" y2="262.7" stroke="#1f4d3a" stroke-dasharray="3 3" stroke-width="1.1"/>
+        <line x1="316.9" y1="292.0" x2="316.9" y2="262.7" stroke="#1f4d3a" stroke-dasharray="3 3" stroke-width="1.1"/>
+        <line x1="859.7" y1="292.0" x2="859.7" y2="289.6" stroke="#4a5a8a" stroke-dasharray="3 3" stroke-width="1.1"/>
+        <line x1="208.3" y1="292.0" x2="208.3" y2="289.6" stroke="#4a5a8a" stroke-dasharray="3 3" stroke-width="1.1"/>
+        <line x1="534.0" y1="48" x2="534.0" y2="292" stroke="#1c1915" stroke-dasharray="5 4" stroke-width="1"/>
+        <text x="534.0" y="42" text-anchor="middle" font-size="11" fill="#1c1915" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">μ = 0</text>
+        <rect x="800" y="62" width="14" height="10" fill="#b5471a" fill-opacity="0.28" stroke="#b5471a"/>
+        <text x="820" y="72" font-size="11" fill="#1c1915" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">|Δt|&lt;1σ · 68.3%</text>
+        <rect x="800" y="80" width="14" height="10" fill="#1f4d3a" fill-opacity="0.18" stroke="#1f4d3a"/>
+        <text x="820" y="90" font-size="11" fill="#1c1915" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">1–2σ · 再加 27.2%</text>
+        <rect x="800" y="98" width="14" height="10" fill="#4a5a8a" fill-opacity="0.14" stroke="#4a5a8a"/>
+        <text x="820" y="108" font-size="11" fill="#1c1915" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">2–3σ · 再加 4.3%</text>
+        <text x="800" y="128" font-size="11" fill="#5c564c" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">|Δt|&gt;3σ 只剩 0.27%</text>
+        <text x="78" y="348" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">f(Δt) = (1 / (σ√2π)) exp(−Δt² / 2σ²) 。零均值时 RMS = σ。曲线没有左右界，只有越来越稀的尾巴。</text>
+      </svg>
+      <p class="cap">钟形曲线。着色从里到外是 1σ / 2σ / 3σ。面积才是概率：落在 ±1σ 内约 68%，±3σ 内约 99.7%，外面那一丁点就是「稀有事件」。</p>
+    </div>
+
+    <p>RJ 没有硬边界，只能说「\(k\sigma\) 以内的概率」。高速串行口常用峰峰值 \(\approx 14\sigma\)（每侧 \(7\sigma\)，对应误码率 BER 约 \(10^{-12}\)）。高斯零均值时 RMS 就是 \(\sigma\)。</p>
+    <div class="eqs">
+      <p class="eq-cap">单侧尾概率，即互补误差函数</p>
+      <div>\[
+        Q(k)
+          =rac12\operatorname{erfc}\Bigl(rac{k}{\sqrt{2}}\Bigr)
+          =P(\Delta t>k\sigma)
+      \]</div>
+    </div>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 368" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="高斯单侧尾巴  ·  Q(k) = ½ erfc(k/√2)  ·  对数纵轴">
+        <rect width="1040" height="368" fill="#fffcf6"/>
+        <text x="20" y="22" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">高斯单侧尾巴  ·  Q(k) = ½ erfc(k/√2)  ·  对数纵轴</text>
+      <rect x="90" y="44" width="900" height="248" fill="#fffdf9" stroke="#ddd4c4"/>
+      <line x1="90.0" y1="44" x2="90.0" y2="292" stroke="#efe8d8"/>
+      <line x1="90.0" y1="292" x2="90.0" y2="297" stroke="#5c564c"/>
+      <text x="90.0" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0</text>
+      <line x1="202.5" y1="44" x2="202.5" y2="292" stroke="#efe8d8"/>
+      <line x1="202.5" y1="292" x2="202.5" y2="297" stroke="#5c564c"/>
+      <text x="202.5" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">1</text>
+      <line x1="315.0" y1="44" x2="315.0" y2="292" stroke="#efe8d8"/>
+      <line x1="315.0" y1="292" x2="315.0" y2="297" stroke="#5c564c"/>
+      <text x="315.0" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">2</text>
+      <line x1="427.5" y1="44" x2="427.5" y2="292" stroke="#efe8d8"/>
+      <line x1="427.5" y1="292" x2="427.5" y2="297" stroke="#5c564c"/>
+      <text x="427.5" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">3</text>
+      <line x1="540.0" y1="44" x2="540.0" y2="292" stroke="#efe8d8"/>
+      <line x1="540.0" y1="292" x2="540.0" y2="297" stroke="#5c564c"/>
+      <text x="540.0" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">4</text>
+      <line x1="652.5" y1="44" x2="652.5" y2="292" stroke="#efe8d8"/>
+      <line x1="652.5" y1="292" x2="652.5" y2="297" stroke="#5c564c"/>
+      <text x="652.5" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">5</text>
+      <line x1="765.0" y1="44" x2="765.0" y2="292" stroke="#efe8d8"/>
+      <line x1="765.0" y1="292" x2="765.0" y2="297" stroke="#5c564c"/>
+      <text x="765.0" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">6</text>
+      <line x1="877.5" y1="44" x2="877.5" y2="292" stroke="#efe8d8"/>
+      <line x1="877.5" y1="292" x2="877.5" y2="297" stroke="#5c564c"/>
+      <text x="877.5" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">7</text>
+      <line x1="990.0" y1="44" x2="990.0" y2="292" stroke="#efe8d8"/>
+      <line x1="990.0" y1="292" x2="990.0" y2="297" stroke="#5c564c"/>
+      <text x="990.0" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">8</text>
+      <line x1="90" y1="292.0" x2="990" y2="292.0" stroke="#efe8d8"/>
+      <line x1="85" y1="292.0" x2="90" y2="292.0" stroke="#5c564c"/>
+      <text x="82" y="296.0" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">10^-16</text>
+      <line x1="90" y1="261.0" x2="990" y2="261.0" stroke="#efe8d8"/>
+      <line x1="85" y1="261.0" x2="90" y2="261.0" stroke="#5c564c"/>
+      <text x="82" y="265.0" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">10^-14</text>
+      <line x1="90" y1="230.0" x2="990" y2="230.0" stroke="#efe8d8"/>
+      <line x1="85" y1="230.0" x2="90" y2="230.0" stroke="#5c564c"/>
+      <text x="82" y="234.0" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">10^-12</text>
+      <line x1="90" y1="199.0" x2="990" y2="199.0" stroke="#efe8d8"/>
+      <line x1="85" y1="199.0" x2="90" y2="199.0" stroke="#5c564c"/>
+      <text x="82" y="203.0" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">10^-10</text>
+      <line x1="90" y1="168.0" x2="990" y2="168.0" stroke="#efe8d8"/>
+      <line x1="85" y1="168.0" x2="90" y2="168.0" stroke="#5c564c"/>
+      <text x="82" y="172.0" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">10^-8</text>
+      <line x1="90" y1="137.0" x2="990" y2="137.0" stroke="#efe8d8"/>
+      <line x1="85" y1="137.0" x2="90" y2="137.0" stroke="#5c564c"/>
+      <text x="82" y="141.0" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">10^-6</text>
+      <line x1="90" y1="106.0" x2="990" y2="106.0" stroke="#efe8d8"/>
+      <line x1="85" y1="106.0" x2="90" y2="106.0" stroke="#5c564c"/>
+      <text x="82" y="110.0" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">10^-4</text>
+      <line x1="90" y1="75.0" x2="990" y2="75.0" stroke="#efe8d8"/>
+      <line x1="85" y1="75.0" x2="90" y2="75.0" stroke="#5c564c"/>
+      <text x="82" y="79.0" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">10^-2</text>
+      <line x1="90" y1="44.0" x2="990" y2="44.0" stroke="#efe8d8"/>
+      <line x1="85" y1="44.0" x2="90" y2="44.0" stroke="#5c564c"/>
+      <text x="82" y="48.0" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">1</text>
+      <line x1="90" y1="292" x2="990" y2="292" stroke="#1c1915" stroke-width="1.2"/>
+      <line x1="90" y1="44" x2="90" y2="292" stroke="#1c1915" stroke-width="1.2"/>
+      <text x="540" y="328" text-anchor="middle" font-size="12" fill="#1c1915" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">k  （以 σ 为单位的阈值）</text>
+      <text x="18" y="168" text-anchor="middle" font-size="12" fill="#1c1915" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif" transform="rotate(-90 18 168)">单侧尾概率  Q(k) = P(Δt &gt; kσ)</text>
+        <path d="M95.62,48.94 L97.86,49.05 L100.10,49.17 L102.33,49.28 L104.57,49.40 L106.80,49.52 L109.04,49.64 L111.28,49.76 L113.51,49.88 L115.75,50.01 L117.98,50.14 L120.22,50.27 L122.46,50.40 L124.69,50.53 L126.93,50.67 L129.16,50.81 L131.40,50.94 L133.64,51.09 L135.87,51.23 L138.11,51.37 L140.34,51.52 L142.58,51.67 L144.82,51.82 L147.05,51.97 L149.29,52.12 L151.52,52.28 L153.76,52.44 L156.00,52.60 L158.23,52.76 L160.47,52.93 L162.70,53.09 L164.94,53.26 L167.18,53.43 L169.41,53.60 L171.65,53.78 L173.88,53.95 L176.12,54.13 L178.35,54.31 L180.59,54.49 L182.83,54.68 L185.06,54.87 L187.30,55.05 L189.53,55.25 L191.77,55.44 L194.01,55.63 L196.24,55.83 L198.48,56.03 L200.71,56.23 L202.95,56.43 L205.19,56.64 L207.42,56.85 L209.66,57.06 L211.89,57.27 L214.13,57.48 L216.37,57.70 L218.60,57.92 L220.84,58.14 L223.07,58.36 L225.31,58.59 L227.55,58.81 L229.78,59.04 L232.02,59.27 L234.25,59.51 L236.49,59.74 L238.72,59.98 L240.96,60.22 L243.20,60.47 L245.43,60.71 L247.67,60.96 L249.90,61.21 L252.14,61.46 L254.38,61.71 L256.61,61.97 L258.85,62.23 L261.08,62.49 L263.32,62.75 L265.56,63.02 L267.79,63.28 L270.03,63.55 L272.26,63.82 L274.50,64.10 L276.74,64.38 L278.97,64.65 L281.21,64.94 L283.44,65.22 L285.68,65.50 L287.92,65.79 L290.15,66.08 L292.39,66.38 L294.62,66.67 L296.86,66.97 L299.10,67.27 L301.33,67.57 L303.57,67.87 L305.80,68.18 L308.04,68.49 L310.27,68.80 L312.51,69.11 L314.75,69.43 L316.98,69.75 L319.22,70.07 L321.45,70.39 L323.69,70.72 L325.93,71.05 L328.16,71.38 L330.40,71.71 L332.63,72.04 L334.87,72.38 L337.11,72.72 L339.34,73.06 L341.58,73.41 L343.81,73.76 L346.05,74.10 L348.29,74.46 L350.52,74.81 L352.76,75.17 L354.99,75.53 L357.23,75.89 L359.47,76.25 L361.70,76.62 L363.94,76.99 L366.17,77.36 L368.41,77.73 L370.65,78.11 L372.88,78.48 L375.12,78.86 L377.35,79.25 L379.59,79.63 L381.82,80.02 L384.06,80.41 L386.30,80.80 L388.53,81.20 L390.77,81.60 L393.00,82.00 L395.24,82.40 L397.48,82.80 L399.71,83.21 L401.95,83.62 L404.18,84.03 L406.42,84.45 L408.66,84.87 L410.89,85.29 L413.13,85.71 L415.36,86.13 L417.60,86.56 L419.84,86.99 L422.07,87.42 L424.31,87.86 L426.54,88.29 L428.78,88.73 L431.02,89.17 L433.25,89.62 L435.49,90.07 L437.72,90.51 L439.96,90.97 L442.20,91.42 L444.43,91.88 L446.67,92.34 L448.90,92.80 L451.14,93.26 L453.38,93.73 L455.61,94.20 L457.85,94.67 L460.08,95.14 L462.32,95.62 L464.55,96.10 L466.79,96.58 L469.03,97.07 L471.26,97.55 L473.50,98.04 L475.73,98.53 L477.97,99.03 L480.21,99.52 L482.44,100.02 L484.68,100.53 L486.91,101.03 L489.15,101.54 L491.39,102.05 L493.62,102.56 L495.86,103.07 L498.09,103.59 L500.33,104.11 L502.57,104.63 L504.80,105.15 L507.04,105.68 L509.27,106.21 L511.51,106.74 L513.75,107.28 L515.98,107.81 L518.22,108.35 L520.45,108.89 L522.69,109.44 L524.92,109.99 L527.16,110.54 L529.40,111.09 L531.63,111.64 L533.87,112.20 L536.10,112.76 L538.34,113.32 L540.58,113.89 L542.81,114.45 L545.05,115.02 L547.28,115.59 L549.52,116.17 L551.76,116.75 L553.99,117.33 L556.23,117.91 L558.46,118.49 L560.70,119.08 L562.94,119.67 L565.17,120.27 L567.41,120.86 L569.64,121.46 L571.88,122.06 L574.12,122.66 L576.35,123.27 L578.59,123.87 L580.82,124.49 L583.06,125.10 L585.30,125.71 L587.53,126.33 L589.77,126.95 L592.00,127.58 L594.24,128.20 L596.48,128.83 L598.71,129.46 L600.95,130.09 L603.18,130.73 L605.42,131.37 L607.65,132.01 L609.89,132.65 L612.13,133.30 L614.36,133.95 L616.60,134.60 L618.83,135.25 L621.07,135.91 L623.31,136.57 L625.54,137.23 L627.78,137.90 L630.01,138.56 L632.25,139.23 L634.49,139.90 L636.72,140.58 L638.96,141.26 L641.19,141.94 L643.43,142.62 L645.67,143.30 L647.90,143.99 L650.14,144.68 L652.37,145.37 L654.61,146.07 L656.85,146.76 L659.08,147.46 L661.32,148.17 L663.55,148.87 L665.79,149.58 L668.02,150.29 L670.26,151.00 L672.50,151.72 L674.73,152.44 L676.97,153.16 L679.20,153.88 L681.44,154.61 L683.68,155.34 L685.91,156.07 L688.15,156.80 L690.38,157.54 L692.62,158.28 L694.86,159.02 L697.09,159.76 L699.33,160.51 L701.56,161.26 L703.80,162.01 L706.04,162.76 L708.27,163.52 L710.51,164.28 L712.74,165.04 L714.98,165.81 L717.22,166.57 L719.45,167.34 L721.69,168.12 L723.92,168.89 L726.16,169.67 L728.40,170.45 L730.63,171.23 L732.87,172.02 L735.10,172.81 L737.34,173.60 L739.58,174.39 L741.81,175.19 L744.05,175.98 L746.28,176.78 L748.52,177.59 L750.75,178.39 L752.99,179.20 L755.23,180.01 L757.46,180.83 L759.70,181.64 L761.93,182.46 L764.17,183.29 L766.41,184.11 L768.64,184.94 L770.88,185.77 L773.11,186.60 L775.35,187.43 L777.59,188.27 L779.82,189.11 L782.06,189.95 L784.29,190.80 L786.53,191.64 L788.77,192.50 L791.00,193.35 L793.24,194.20 L795.47,195.06 L797.71,195.92 L799.95,196.79 L802.18,197.65 L804.42,198.52 L806.65,199.39 L808.89,200.26 L811.12,201.14 L813.36,202.02 L815.60,202.90 L817.83,203.79 L820.07,204.67 L822.30,205.56 L824.54,206.45 L826.78,207.35 L829.01,208.24 L831.25,209.14 L833.48,210.05 L835.72,210.95 L837.96,211.86 L840.19,212.77 L842.43,213.68 L844.66,214.60 L846.90,215.51 L849.14,216.44 L851.37,217.36 L853.61,218.28 L855.84,219.21 L858.08,220.14 L860.32,221.08 L862.55,222.01 L864.79,222.95 L867.02,223.89 L869.26,224.84 L871.50,225.78 L873.73,226.73 L875.97,227.69 L878.20,228.64 L880.44,229.60 L882.68,230.56 L884.91,231.52 L887.15,232.48 L889.38,233.45 L891.62,234.42 L893.85,235.39 L896.09,236.37 L898.33,237.35 L900.56,238.33 L902.80,239.31 L905.03,240.30 L907.27,241.29 L909.51,242.28 L911.74,243.27 L913.98,244.27 L916.21,245.26 L918.45,246.27 L920.69,247.27 L922.92,248.28 L925.16,249.29 L927.39,250.30 L929.63,251.31 L931.87,252.33 L934.10,253.35 L936.34,254.37 L938.57,255.40 L940.81,256.42 L943.05,257.46 L945.28,258.49 L947.52,259.52 L949.75,260.56 L951.99,261.60 L954.22,262.65 L956.46,263.69 L958.70,264.74 L960.93,265.79 L963.17,266.85 L965.40,267.90 L967.64,268.96 L969.88,270.02 L972.11,271.09 L974.35,272.15 L976.58,273.22 L978.82,274.30 L981.06,275.37 L983.29,276.45 L985.53,277.53 L987.76,278.61 L990.00,279.70" fill="none" stroke="#b5471a" stroke-width="2.2"/>
+        <circle cx="427.5" cy="88.5" r="5" fill="#1f4d3a" stroke="#fff" stroke-width="1.2"/>
+        <line x1="427.5" y1="88.5" x2="427.5" y2="292" stroke="#1f4d3a" stroke-dasharray="3 3"/>
+        <text x="437.5" y="80.5" font-size="12" fill="#1f4d3a" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">3σ  ·  Q≈1.35×10⁻³</text>
+        <circle cx="652.5" cy="145.4" r="5" fill="#4a5a8a" stroke="#fff" stroke-width="1.2"/>
+        <line x1="652.5" y1="145.4" x2="652.5" y2="292" stroke="#4a5a8a" stroke-dasharray="3 3"/>
+        <text x="662.5" y="137.4" font-size="12" fill="#4a5a8a" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">5σ  ·  Q≈2.9×10⁻⁷</text>
+        <circle cx="877.5" cy="228.3" r="5" fill="#b5471a" stroke="#fff" stroke-width="1.2"/>
+        <line x1="877.5" y1="228.3" x2="877.5" y2="292" stroke="#b5471a" stroke-dasharray="3 3"/>
+        <text x="869.5" y="214.3" text-anchor="end" font-size="12" font-weight="700" fill="#b5471a" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">7σ  ·  Q≈1.3×10⁻¹²  ≈ BER 10⁻¹²</text>
+        <text x="90" y="348" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">Q(k)=½ erfc(k/√2)。纵轴对数：每往外 2σ，尾巴掉几个数量级。高速串行口「14σ 峰峰值」= 每侧 7σ，对应误码率约 10⁻¹²。</text>
+      </svg>
+      <p class="cap">纵轴对数。横轴每加 2σ，尾巴掉几个数量级。3σ 大约千分之一，7σ 大约 \(10^{-12}\)。均匀分布没有这条曲线：到了 ±amp 概率直接为 0。</p>
+    </div>
+
+    <p>确定性抖动（<strong>DJ</strong>，<em>Deterministic Jitter</em>：电源纹波、串扰、SSC）是另一类：有界、可重复，不走这条统计。Datasheet 有时把 Total Jitter 写成 \(\mathrm{TJ}\approx\mathrm{DJ}+k\cdot\mathrm{RJ}\)。</p>
+    <p>相位噪声和 RMS 抖动的换算（单边带 \(L(f)\)，单位 1/Hz，不是 dBc/Hz）：</p>
+    <div class="eqs">
+      <div>\[
+        \sigma_{\phi}^{2}
+          = 2\int_{f_1}^{f_2} L(f)\,\mathrm{d}f
+          \quad[\mathrm{rad}^2],
+        \qquad
+        \sigma_{t}
+          =\frac{\sigma_{\phi}}{2\pi f_{0}}
+      \]</div>
+      <p class="eq-cap">\(f_0\) 是载波；\(\sigma_t\) 即 datasheet 上的 integrated RMS jitter</p>
+    </div>
+    <p>\(f_0\) 例如 1 GHz。积分限 \(f_1,f_2\) 是规范写的偏移，常见 12 kHz–20 MHz。积分带不同，同一个 PLL 报出来的 RMS 会对不上，比较两份数字前先对齐带宽。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 368" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="典型 PLL 相位噪声  ·  L(f)  ·  积分带宽 [f₁, f₂]">
+        <rect width="1040" height="368" fill="#fffcf6"/>
+        <text x="20" y="22" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">典型 PLL 相位噪声  ·  L(f)  ·  积分带宽 [f₁, f₂]</text>
+      <rect x="90" y="48" width="900" height="244" fill="#fffdf9" stroke="#ddd4c4"/>
+      <line x1="90.0" y1="48" x2="90.0" y2="292" stroke="#efe8d8" stroke-width="1.2"/>
+      <line x1="144.2" y1="48" x2="144.2" y2="292" stroke="#efe8d8" stroke-width="0.6"/>
+      <line x1="215.8" y1="48" x2="215.8" y2="292" stroke="#efe8d8" stroke-width="0.6"/>
+      <line x1="90.0" y1="292" x2="90.0" y2="297" stroke="#5c564c"/>
+      <text x="90.0" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">1 kHz</text>
+      <line x1="270.0" y1="48" x2="270.0" y2="292" stroke="#efe8d8" stroke-width="1.2"/>
+      <line x1="324.2" y1="48" x2="324.2" y2="292" stroke="#efe8d8" stroke-width="0.6"/>
+      <line x1="395.8" y1="48" x2="395.8" y2="292" stroke="#efe8d8" stroke-width="0.6"/>
+      <line x1="270.0" y1="292" x2="270.0" y2="297" stroke="#5c564c"/>
+      <text x="270.0" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">10 k</text>
+      <line x1="450.0" y1="48" x2="450.0" y2="292" stroke="#efe8d8" stroke-width="1.2"/>
+      <line x1="504.2" y1="48" x2="504.2" y2="292" stroke="#efe8d8" stroke-width="0.6"/>
+      <line x1="575.8" y1="48" x2="575.8" y2="292" stroke="#efe8d8" stroke-width="0.6"/>
+      <line x1="450.0" y1="292" x2="450.0" y2="297" stroke="#5c564c"/>
+      <text x="450.0" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">100 k</text>
+      <line x1="630.0" y1="48" x2="630.0" y2="292" stroke="#efe8d8" stroke-width="1.2"/>
+      <line x1="684.2" y1="48" x2="684.2" y2="292" stroke="#efe8d8" stroke-width="0.6"/>
+      <line x1="755.8" y1="48" x2="755.8" y2="292" stroke="#efe8d8" stroke-width="0.6"/>
+      <line x1="630.0" y1="292" x2="630.0" y2="297" stroke="#5c564c"/>
+      <text x="630.0" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">1 MHz</text>
+      <line x1="810.0" y1="48" x2="810.0" y2="292" stroke="#efe8d8" stroke-width="1.2"/>
+      <line x1="864.2" y1="48" x2="864.2" y2="292" stroke="#efe8d8" stroke-width="0.6"/>
+      <line x1="935.8" y1="48" x2="935.8" y2="292" stroke="#efe8d8" stroke-width="0.6"/>
+      <line x1="810.0" y1="292" x2="810.0" y2="297" stroke="#5c564c"/>
+      <text x="810.0" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">10 M</text>
+      <line x1="990.0" y1="48" x2="990.0" y2="292" stroke="#efe8d8" stroke-width="1.2"/>
+      <line x1="990.0" y1="292" x2="990.0" y2="297" stroke="#5c564c"/>
+      <text x="990.0" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">100 M</text>
+      <line x1="90" y1="292.0" x2="990" y2="292.0" stroke="#efe8d8"/>
+      <text x="82" y="296.0" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-160</text>
+      <line x1="90" y1="269.8" x2="990" y2="269.8" stroke="#efe8d8"/>
+      <text x="82" y="273.8" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-150</text>
+      <line x1="90" y1="247.6" x2="990" y2="247.6" stroke="#efe8d8"/>
+      <text x="82" y="251.6" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-140</text>
+      <line x1="90" y1="225.5" x2="990" y2="225.5" stroke="#efe8d8"/>
+      <text x="82" y="229.5" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-130</text>
+      <line x1="90" y1="203.3" x2="990" y2="203.3" stroke="#efe8d8"/>
+      <text x="82" y="207.3" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-120</text>
+      <line x1="90" y1="181.1" x2="990" y2="181.1" stroke="#efe8d8"/>
+      <text x="82" y="185.1" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-110</text>
+      <line x1="90" y1="158.9" x2="990" y2="158.9" stroke="#efe8d8"/>
+      <text x="82" y="162.9" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-100</text>
+      <line x1="90" y1="136.7" x2="990" y2="136.7" stroke="#efe8d8"/>
+      <text x="82" y="140.7" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-90</text>
+      <line x1="90" y1="114.5" x2="990" y2="114.5" stroke="#efe8d8"/>
+      <text x="82" y="118.5" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-80</text>
+      <line x1="90" y1="92.4" x2="990" y2="92.4" stroke="#efe8d8"/>
+      <text x="82" y="96.4" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-70</text>
+      <line x1="90" y1="70.2" x2="990" y2="70.2" stroke="#efe8d8"/>
+      <text x="82" y="74.2" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-60</text>
+      <line x1="90" y1="48.0" x2="990" y2="48.0" stroke="#efe8d8"/>
+      <text x="82" y="52.0" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-50</text>
+      <line x1="90" y1="292" x2="990" y2="292" stroke="#1c1915" stroke-width="1.2"/>
+      <line x1="90" y1="48" x2="90" y2="292" stroke="#1c1915" stroke-width="1.2"/>
+      <text x="540" y="328" text-anchor="middle" font-size="12" fill="#1c1915" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">偏移频率 f  （对数）</text>
+      <text x="16" y="170" text-anchor="middle" font-size="12" fill="#1c1915" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif" transform="rotate(-90 16 170)">L(f)  [dBc/Hz]</text>
+        <path d="M284.40,292.00 L284.40,140.28 L288.00,141.16 L291.60,142.05 L295.20,142.94 L298.80,143.83 L302.40,144.71 L306.00,145.60 L309.60,146.49 L313.20,147.37 L316.80,148.26 L320.40,149.15 L324.00,150.04 L327.60,150.92 L331.20,151.81 L334.80,152.70 L338.40,153.59 L342.00,154.47 L345.60,155.36 L349.20,156.25 L352.80,157.13 L356.40,158.02 L360.00,158.91 L363.60,159.80 L367.20,160.68 L370.80,161.57 L374.40,162.46 L378.00,163.35 L381.60,164.23 L385.20,165.12 L388.80,166.01 L392.40,166.89 L396.00,167.78 L399.60,168.67 L403.20,169.56 L406.80,170.44 L410.40,171.33 L414.00,172.22 L417.60,173.11 L421.20,173.99 L424.80,174.88 L428.40,175.77 L432.00,176.65 L435.60,177.54 L439.20,178.43 L442.80,179.32 L446.40,180.20 L450.00,181.09 L453.60,181.98 L457.20,182.87 L460.80,183.75 L464.40,184.64 L468.00,185.53 L471.60,186.41 L475.20,187.30 L478.80,188.19 L482.40,189.08 L486.00,189.96 L489.60,190.85 L493.20,191.74 L496.80,192.63 L500.40,193.51 L504.00,194.40 L507.60,195.29 L511.20,196.17 L514.80,197.06 L518.40,197.95 L522.00,198.84 L525.60,199.72 L529.20,200.61 L532.80,201.50 L536.40,202.39 L540.00,203.27 L543.60,204.16 L547.20,205.05 L550.80,205.93 L554.40,206.82 L558.00,207.71 L561.60,208.60 L565.20,209.48 L568.80,210.37 L572.40,211.26 L576.00,212.15 L579.60,213.03 L583.20,213.92 L586.80,214.81 L590.40,215.69 L594.00,216.58 L597.60,217.47 L601.20,218.36 L604.80,219.24 L608.40,220.13 L612.00,221.02 L615.60,221.91 L619.20,222.79 L622.80,223.68 L626.40,224.57 L630.00,225.45 L633.60,226.34 L637.20,227.23 L640.80,228.12 L644.40,229.00 L648.00,229.89 L651.60,230.78 L655.20,231.67 L658.80,232.55 L662.40,233.44 L666.00,234.33 L669.60,235.21 L673.20,236.10 L676.80,236.99 L680.40,237.88 L684.00,238.76 L687.60,239.31 L691.20,239.84 L694.80,240.38 L698.40,240.91 L702.00,241.44 L705.60,241.97 L709.20,242.50 L712.80,243.03 L716.40,243.57 L720.00,244.10 L723.60,244.63 L727.20,245.16 L730.80,245.69 L734.40,246.22 L738.00,246.75 L741.60,247.29 L745.20,247.82 L748.80,248.35 L752.40,248.88 L756.00,249.41 L759.60,249.94 L763.20,250.47 L766.80,251.01 L770.40,251.54 L774.00,252.07 L777.60,252.60 L781.20,253.13 L784.80,253.66 L788.40,254.19 L792.00,254.73 L795.60,255.26 L799.20,255.79 L802.80,256.32 L806.40,256.85 L810.00,257.38 L813.60,257.91 L817.20,258.45 L820.80,258.98 L824.40,259.51 L828.00,260.04 L831.60,260.57 L835.20,261.10 L838.80,261.63 L842.40,262.17 L846.00,262.70 L849.60,263.23 L853.20,263.76 L856.80,264.29 L860.40,264.82 L864.00,265.35 L864.00,292.00 Z" fill="#b5471a" fill-opacity="0.16"/>
+        <path d="M90.00,70.18 L93.60,71.51 L97.20,72.84 L100.80,74.17 L104.40,75.51 L108.00,76.84 L111.60,78.17 L115.20,79.50 L118.80,80.83 L122.40,82.16 L126.00,83.49 L129.60,84.82 L133.20,86.15 L136.80,87.48 L140.40,88.81 L144.00,90.15 L147.60,91.48 L151.20,92.81 L154.80,94.14 L158.40,95.47 L162.00,96.80 L165.60,98.13 L169.20,99.46 L172.80,100.79 L176.40,102.12 L180.00,103.45 L183.60,104.79 L187.20,106.12 L190.80,107.45 L194.40,108.78 L198.00,110.11 L201.60,111.44 L205.20,112.77 L208.80,114.10 L212.40,115.43 L216.00,116.76 L219.60,118.09 L223.20,119.43 L226.80,120.76 L230.40,122.09 L234.00,123.42 L237.60,124.75 L241.20,126.08 L244.80,127.41 L248.40,128.74 L252.00,130.07 L255.60,131.40 L259.20,132.73 L262.80,134.07 L266.40,135.40 L270.00,136.73 L273.60,137.61 L277.20,138.50 L280.80,139.39 L284.40,140.28 L288.00,141.16 L291.60,142.05 L295.20,142.94 L298.80,143.83 L302.40,144.71 L306.00,145.60 L309.60,146.49 L313.20,147.37 L316.80,148.26 L320.40,149.15 L324.00,150.04 L327.60,150.92 L331.20,151.81 L334.80,152.70 L338.40,153.59 L342.00,154.47 L345.60,155.36 L349.20,156.25 L352.80,157.13 L356.40,158.02 L360.00,158.91 L363.60,159.80 L367.20,160.68 L370.80,161.57 L374.40,162.46 L378.00,163.35 L381.60,164.23 L385.20,165.12 L388.80,166.01 L392.40,166.89 L396.00,167.78 L399.60,168.67 L403.20,169.56 L406.80,170.44 L410.40,171.33 L414.00,172.22 L417.60,173.11 L421.20,173.99 L424.80,174.88 L428.40,175.77 L432.00,176.65 L435.60,177.54 L439.20,178.43 L442.80,179.32 L446.40,180.20 L450.00,181.09 L453.60,181.98 L457.20,182.87 L460.80,183.75 L464.40,184.64 L468.00,185.53 L471.60,186.41 L475.20,187.30 L478.80,188.19 L482.40,189.08 L486.00,189.96 L489.60,190.85 L493.20,191.74 L496.80,192.63 L500.40,193.51 L504.00,194.40 L507.60,195.29 L511.20,196.17 L514.80,197.06 L518.40,197.95 L522.00,198.84 L525.60,199.72 L529.20,200.61 L532.80,201.50 L536.40,202.39 L540.00,203.27 L543.60,204.16 L547.20,205.05 L550.80,205.93 L554.40,206.82 L558.00,207.71 L561.60,208.60 L565.20,209.48 L568.80,210.37 L572.40,211.26 L576.00,212.15 L579.60,213.03 L583.20,213.92 L586.80,214.81 L590.40,215.69 L594.00,216.58 L597.60,217.47 L601.20,218.36 L604.80,219.24 L608.40,220.13 L612.00,221.02 L615.60,221.91 L619.20,222.79 L622.80,223.68 L626.40,224.57 L630.00,225.45 L633.60,226.34 L637.20,227.23 L640.80,228.12 L644.40,229.00 L648.00,229.89 L651.60,230.78 L655.20,231.67 L658.80,232.55 L662.40,233.44 L666.00,234.33 L669.60,235.21 L673.20,236.10 L676.80,236.99 L680.40,237.88 L684.00,238.76 L687.60,239.31 L691.20,239.84 L694.80,240.38 L698.40,240.91 L702.00,241.44 L705.60,241.97 L709.20,242.50 L712.80,243.03 L716.40,243.57 L720.00,244.10 L723.60,244.63 L727.20,245.16 L730.80,245.69 L734.40,246.22 L738.00,246.75 L741.60,247.29 L745.20,247.82 L748.80,248.35 L752.40,248.88 L756.00,249.41 L759.60,249.94 L763.20,250.47 L766.80,251.01 L770.40,251.54 L774.00,252.07 L777.60,252.60 L781.20,253.13 L784.80,253.66 L788.40,254.19 L792.00,254.73 L795.60,255.26 L799.20,255.79 L802.80,256.32 L806.40,256.85 L810.00,257.38 L813.60,257.91 L817.20,258.45 L820.80,258.98 L824.40,259.51 L828.00,260.04 L831.60,260.57 L835.20,261.10 L838.80,261.63 L842.40,262.17 L846.00,262.70 L849.60,263.23 L853.20,263.76 L856.80,264.29 L860.40,264.82 L864.00,265.35 L867.60,265.38 L871.20,265.38 L874.80,265.38 L878.40,265.38 L882.00,265.38 L885.60,265.38 L889.20,265.38 L892.80,265.38 L896.40,265.38 L900.00,265.38 L903.60,265.38 L907.20,265.38 L910.80,265.38 L914.40,265.38 L918.00,265.38 L921.60,265.38 L925.20,265.38 L928.80,265.38 L932.40,265.38 L936.00,265.38 L939.60,265.38 L943.20,265.38 L946.80,265.38 L950.40,265.38 L954.00,265.38 L957.60,265.38 L961.20,265.38 L964.80,265.38 L968.40,265.38 L972.00,265.38 L975.60,265.38 L979.20,265.38 L982.80,265.38 L986.40,265.38 L990.00,265.38" fill="none" stroke="#b5471a" stroke-width="2.2"/>
+        <line x1="284.3" y1="48" x2="284.3" y2="292" stroke="#1f4d3a" stroke-dasharray="4 3"/>
+        <line x1="864.2" y1="48" x2="864.2" y2="292" stroke="#1f4d3a" stroke-dasharray="4 3"/>
+        <text x="284.3" y="42" text-anchor="middle" font-size="11" fill="#1f4d3a" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">f₁ 12 kHz</text>
+        <text x="860.2" y="42" text-anchor="end" font-size="11" fill="#1f4d3a" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">f₂ 20 MHz</text>
+        <text x="175.9" y="96.8" font-size="11" fill="#4a5a8a" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">~1/f³  flicker FM</text>
+        <text x="432.6" y="176.7" font-size="11" fill="#4a5a8a" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">~1/f²  带内 / VCO</text>
+        <text x="824.3" y="243.2" font-size="11" fill="#4a5a8a" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">白噪声地板</text>
+        <text x="432.6" y="274.3" font-size="12" fill="#b5471a" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">着色区 = 积分带宽，面积 ∝ σφ²</text>
+        <text x="90" y="348" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">示意曲线，不是某颗 4 nm PLL 的实测。积分用线性 L(f)（1/Hz），图上画的是 10 log₁₀ L(f)。带宽不同，报出来的 RMS 就会对不上。</text>
+      </svg>
+      <p class="cap">示意的 \(L(f)\)：近端 1/f³、环路内 1/f²、远端白噪声地板。绿色虚线是规范写的 \(f_1,f_2\)，橙色填充的面积积分后得到 \(\sigma_\phi^2\)，再除以 \(2\pi f_0\) 就是时间 RMS。</p>
+    </div>
+
+    <h3 id="pllrms-fs">为什么是「百 fs」，不是本模块的 1%</h3>
+    <p>1 GHz 的周期是 \(1\,\mathrm{ns}=10^{6}\,\mathrm{fs}\)。</p>
+    <table>
+      <thead><tr><th>来源</th><th>典型量级 @1 GHz</th><th>占周期</th><th>用来验证什么</th></tr></thead>
+      <tbody>
+        <tr><td>4 nm 级 LC PLL（SerDes / 低噪声时钟）</td><td>RMS 约 100–300 fs</td><td>0.01%–0.03%</td><td>是否满足时钟规范、CDR 能否锁</td></tr>
+        <tr><td>SoC 核时钟用的 ring / 全数字 PLL</td><td>往往 1–数 ps RMS</td><td>~0.1%</td><td>数字建立保持的真实余量</td></tr>
+        <tr><td>本模块 <code>jitter_pct=1</code></td><td>均匀 ±10 ps</td><td>±1%</td><td>把 LLC 时序故意压到违例，找容限</td></tr>
+        <tr><td>本模块 <code>jitter_pct=10</code></td><td>均匀约 ±100 ps</td><td>±10%</td><td>更粗的压力测试，不是硅上 PLL</td></tr>
+      </tbody>
+    </table>
+    <p>「百 fs」是先进工艺里<strong>高性能 LC 锁相环</strong>的量级（ISSCC 一类论文里 5/4/3 nm 常见 70–300 fs integrated RJ），不是说三星 4 nm 每一颗核时钟都是这个数。Ring PLL 会差一个数量级。无论哪档，都远小于 LFSR 的 1%（10 ps）：10 ps / 200 fs = 50 倍。</p>
+    <p>高斯和均匀差在<strong>尾巴</strong>。同样 \(\sigma=200\,\mathrm{fs}\)：</p>
+    <ul>
+      <li>\(\mathcal{N}(0,\sigma^2)\)：\(3\sigma\approx 0.6\,\mathrm{ps}\) 几乎是「最坏」边沿，再往外概率按 \(\mathrm{erfc}\) 掉。</li>
+      <li>LFSR 的 \(\mathcal{U}[-10\,\mathrm{ps},+10\,\mathrm{ps}]\)：每个周期都可能打满 ±10 ps，没有稀有事件，数字路径会被均匀地拍打。</li>
+    </ul>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 368" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="同 RMS 下的形状差  ·  高斯 vs 均匀（方差均为 σ²）">
+        <rect width="1040" height="368" fill="#fffcf6"/>
+        <text x="20" y="22" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">同 RMS 下的形状差  ·  高斯 vs 均匀（方差均为 σ²）</text>
+      <rect x="78" y="48" width="912" height="244" fill="#fffdf9" stroke="#ddd4c4"/>
+      <line x1="99.7" y1="48" x2="99.7" y2="292" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="99.7" y1="292" x2="99.7" y2="297" stroke="#5c564c"/>
+      <text x="99.7" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-4</text>
+      <line x1="208.3" y1="48" x2="208.3" y2="292" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="208.3" y1="292" x2="208.3" y2="297" stroke="#5c564c"/>
+      <text x="208.3" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-3</text>
+      <line x1="316.9" y1="48" x2="316.9" y2="292" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="316.9" y1="292" x2="316.9" y2="297" stroke="#5c564c"/>
+      <text x="316.9" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-2</text>
+      <line x1="425.4" y1="48" x2="425.4" y2="292" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="425.4" y1="292" x2="425.4" y2="297" stroke="#5c564c"/>
+      <text x="425.4" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-1</text>
+      <line x1="534.0" y1="48" x2="534.0" y2="292" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="534.0" y1="292" x2="534.0" y2="297" stroke="#5c564c"/>
+      <text x="534.0" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0</text>
+      <line x1="642.6" y1="48" x2="642.6" y2="292" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="642.6" y1="292" x2="642.6" y2="297" stroke="#5c564c"/>
+      <text x="642.6" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">1</text>
+      <line x1="751.1" y1="48" x2="751.1" y2="292" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="751.1" y1="292" x2="751.1" y2="297" stroke="#5c564c"/>
+      <text x="751.1" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">2</text>
+      <line x1="859.7" y1="48" x2="859.7" y2="292" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="859.7" y1="292" x2="859.7" y2="297" stroke="#5c564c"/>
+      <text x="859.7" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">3</text>
+      <line x1="968.3" y1="48" x2="968.3" y2="292" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="968.3" y1="292" x2="968.3" y2="297" stroke="#5c564c"/>
+      <text x="968.3" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">4</text>
+      <line x1="78" y1="292.0" x2="990" y2="292.0" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="73" y1="292.0" x2="78" y2="292.0" stroke="#5c564c"/>
+      <text x="70" y="296.0" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0</text>
+      <line x1="78" y1="241.2" x2="990" y2="241.2" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="73" y1="241.2" x2="78" y2="241.2" stroke="#5c564c"/>
+      <text x="70" y="245.2" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0.1</text>
+      <line x1="78" y1="190.3" x2="990" y2="190.3" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="73" y1="190.3" x2="78" y2="190.3" stroke="#5c564c"/>
+      <text x="70" y="194.3" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0.2</text>
+      <line x1="78" y1="139.5" x2="990" y2="139.5" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="73" y1="139.5" x2="78" y2="139.5" stroke="#5c564c"/>
+      <text x="70" y="143.5" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0.3</text>
+      <line x1="78" y1="88.7" x2="990" y2="88.7" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="73" y1="88.7" x2="78" y2="88.7" stroke="#5c564c"/>
+      <text x="70" y="92.7" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0.4</text>
+      <line x1="78" y1="292" x2="990" y2="292" stroke="#1c1915" stroke-width="1.2"/>
+      <line x1="78" y1="48" x2="78" y2="292" stroke="#1c1915" stroke-width="1.2"/>
+      <text x="534" y="328" text-anchor="middle" font-size="12" fill="#1c1915" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">x / σ    （两种分布方差都是 1）</text>
+      <text x="18" y="170" text-anchor="middle" font-size="12" fill="#1c1915" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif" transform="rotate(-90 18 170)">pdf</text>
+        <rect x="345.95" y="145.26" width="376.10" height="146.74" fill="#1f4d3a" fill-opacity="0.22" stroke="#1f4d3a" stroke-width="1.6"/>
+        <path d="M78.00,291.97 L80.28,291.97 L82.56,291.96 L84.84,291.96 L87.12,291.96 L89.40,291.95 L91.68,291.95 L93.96,291.95 L96.24,291.94 L98.52,291.93 L100.80,291.93 L103.08,291.92 L105.36,291.92 L107.64,291.91 L109.92,291.90 L112.20,291.89 L114.48,291.88 L116.76,291.87 L119.04,291.86 L121.32,291.85 L123.60,291.84 L125.88,291.83 L128.16,291.81 L130.44,291.80 L132.72,291.78 L135.00,291.76 L137.28,291.74 L139.56,291.72 L141.84,291.70 L144.12,291.68 L146.40,291.65 L148.68,291.63 L150.96,291.60 L153.24,291.57 L155.52,291.53 L157.80,291.50 L160.08,291.46 L162.36,291.42 L164.64,291.38 L166.92,291.33 L169.20,291.28 L171.48,291.23 L173.76,291.17 L176.04,291.12 L178.32,291.05 L180.60,290.99 L182.88,290.91 L185.16,290.84 L187.44,290.76 L189.72,290.67 L192.00,290.58 L194.28,290.48 L196.56,290.38 L198.84,290.27 L201.12,290.16 L203.40,290.03 L205.68,289.90 L207.96,289.77 L210.24,289.62 L212.52,289.47 L214.80,289.31 L217.08,289.14 L219.36,288.96 L221.64,288.77 L223.92,288.57 L226.20,288.35 L228.48,288.13 L230.76,287.90 L233.04,287.65 L235.32,287.39 L237.60,287.12 L239.88,286.83 L242.16,286.53 L244.44,286.21 L246.72,285.88 L249.00,285.53 L251.28,285.17 L253.56,284.78 L255.84,284.38 L258.12,283.96 L260.40,283.53 L262.68,283.07 L264.96,282.59 L267.24,282.09 L269.52,281.57 L271.80,281.02 L274.08,280.45 L276.36,279.86 L278.64,279.24 L280.92,278.60 L283.20,277.93 L285.48,277.23 L287.76,276.51 L290.04,275.76 L292.32,274.98 L294.60,274.16 L296.88,273.32 L299.16,272.45 L301.44,271.55 L303.72,270.61 L306.00,269.64 L308.28,268.64 L310.56,267.60 L312.84,266.53 L315.12,265.42 L317.40,264.28 L319.68,263.10 L321.96,261.88 L324.24,260.63 L326.52,259.34 L328.80,258.01 L331.08,256.64 L333.36,255.23 L335.64,253.78 L337.92,252.30 L340.20,250.77 L342.48,249.21 L344.76,247.60 L347.04,245.96 L349.32,244.27 L351.60,242.55 L353.88,240.78 L356.16,238.98 L358.44,237.14 L360.72,235.25 L363.00,233.33 L365.28,231.37 L367.56,229.38 L369.84,227.34 L372.12,225.27 L374.40,223.16 L376.68,221.02 L378.96,218.84 L381.24,216.63 L383.52,214.39 L385.80,212.12 L388.08,209.81 L390.36,207.48 L392.64,205.11 L394.92,202.73 L397.20,200.31 L399.48,197.87 L401.76,195.41 L404.04,192.93 L406.32,190.43 L408.60,187.92 L410.88,185.39 L413.16,182.84 L415.44,180.28 L417.72,177.72 L420.00,175.14 L422.28,172.56 L424.56,169.98 L426.84,167.40 L429.12,164.82 L431.40,162.24 L433.68,159.67 L435.96,157.11 L438.24,154.55 L440.52,152.01 L442.80,149.49 L445.08,146.99 L447.36,144.50 L449.64,142.05 L451.92,139.61 L454.20,137.21 L456.48,134.83 L458.76,132.50 L461.04,130.19 L463.32,127.93 L465.60,125.71 L467.88,123.53 L470.16,121.40 L472.44,119.32 L474.72,117.29 L477.00,115.31 L479.28,113.39 L481.56,111.53 L483.84,109.73 L486.12,108.00 L488.40,106.32 L490.68,104.72 L492.96,103.19 L495.24,101.72 L497.52,100.33 L499.80,99.02 L502.08,97.78 L504.36,96.62 L506.64,95.54 L508.92,94.54 L511.20,93.63 L513.48,92.79 L515.76,92.05 L518.04,91.38 L520.32,90.81 L522.60,90.32 L524.88,89.92 L527.16,89.61 L529.44,89.38 L531.72,89.25 L534.00,89.20 L536.28,89.25 L538.56,89.38 L540.84,89.61 L543.12,89.92 L545.40,90.32 L547.68,90.81 L549.96,91.38 L552.24,92.05 L554.52,92.79 L556.80,93.63 L559.08,94.54 L561.36,95.54 L563.64,96.62 L565.92,97.78 L568.20,99.02 L570.48,100.33 L572.76,101.72 L575.04,103.19 L577.32,104.72 L579.60,106.32 L581.88,108.00 L584.16,109.73 L586.44,111.53 L588.72,113.39 L591.00,115.31 L593.28,117.29 L595.56,119.32 L597.84,121.40 L600.12,123.53 L602.40,125.71 L604.68,127.93 L606.96,130.19 L609.24,132.50 L611.52,134.83 L613.80,137.21 L616.08,139.61 L618.36,142.05 L620.64,144.50 L622.92,146.99 L625.20,149.49 L627.48,152.01 L629.76,154.55 L632.04,157.11 L634.32,159.67 L636.60,162.24 L638.88,164.82 L641.16,167.40 L643.44,169.98 L645.72,172.56 L648.00,175.14 L650.28,177.72 L652.56,180.28 L654.84,182.84 L657.12,185.39 L659.40,187.92 L661.68,190.43 L663.96,192.93 L666.24,195.41 L668.52,197.87 L670.80,200.31 L673.08,202.73 L675.36,205.11 L677.64,207.48 L679.92,209.81 L682.20,212.12 L684.48,214.39 L686.76,216.63 L689.04,218.84 L691.32,221.02 L693.60,223.16 L695.88,225.27 L698.16,227.34 L700.44,229.38 L702.72,231.37 L705.00,233.33 L707.28,235.25 L709.56,237.14 L711.84,238.98 L714.12,240.78 L716.40,242.55 L718.68,244.27 L720.96,245.96 L723.24,247.60 L725.52,249.21 L727.80,250.77 L730.08,252.30 L732.36,253.78 L734.64,255.23 L736.92,256.64 L739.20,258.01 L741.48,259.34 L743.76,260.63 L746.04,261.88 L748.32,263.10 L750.60,264.28 L752.88,265.42 L755.16,266.53 L757.44,267.60 L759.72,268.64 L762.00,269.64 L764.28,270.61 L766.56,271.55 L768.84,272.45 L771.12,273.32 L773.40,274.16 L775.68,274.98 L777.96,275.76 L780.24,276.51 L782.52,277.23 L784.80,277.93 L787.08,278.60 L789.36,279.24 L791.64,279.86 L793.92,280.45 L796.20,281.02 L798.48,281.57 L800.76,282.09 L803.04,282.59 L805.32,283.07 L807.60,283.53 L809.88,283.96 L812.16,284.38 L814.44,284.78 L816.72,285.17 L819.00,285.53 L821.28,285.88 L823.56,286.21 L825.84,286.53 L828.12,286.83 L830.40,287.12 L832.68,287.39 L834.96,287.65 L837.24,287.90 L839.52,288.13 L841.80,288.35 L844.08,288.57 L846.36,288.77 L848.64,288.96 L850.92,289.14 L853.20,289.31 L855.48,289.47 L857.76,289.62 L860.04,289.77 L862.32,289.90 L864.60,290.03 L866.88,290.16 L869.16,290.27 L871.44,290.38 L873.72,290.48 L876.00,290.58 L878.28,290.67 L880.56,290.76 L882.84,290.84 L885.12,290.91 L887.40,290.99 L889.68,291.05 L891.96,291.12 L894.24,291.17 L896.52,291.23 L898.80,291.28 L901.08,291.33 L903.36,291.38 L905.64,291.42 L907.92,291.46 L910.20,291.50 L912.48,291.53 L914.76,291.57 L917.04,291.60 L919.32,291.63 L921.60,291.65 L923.88,291.68 L926.16,291.70 L928.44,291.72 L930.72,291.74 L933.00,291.76 L935.28,291.78 L937.56,291.80 L939.84,291.81 L942.12,291.83 L944.40,291.84 L946.68,291.85 L948.96,291.86 L951.24,291.87 L953.52,291.88 L955.80,291.89 L958.08,291.90 L960.36,291.91 L962.64,291.92 L964.92,291.92 L967.20,291.93 L969.48,291.93 L971.76,291.94 L974.04,291.95 L976.32,291.95 L978.60,291.95 L980.88,291.96 L983.16,291.96 L985.44,291.96 L987.72,291.97 L990.00,291.97" fill="none" stroke="#b5471a" stroke-width="2.2"/>
+        <line x1="722.1" y1="48" x2="722.1" y2="292" stroke="#1f4d3a" stroke-dasharray="4 3"/>
+        <line x1="345.9" y1="48" x2="345.9" y2="292" stroke="#1f4d3a" stroke-dasharray="4 3"/>
+        <text x="534.0" y="137.3" text-anchor="middle" font-size="12" font-weight="700" fill="#1f4d3a" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">均匀  U[−√3 σ, +√3 σ]  硬截止</text>
+        <text x="816.3" y="231.0" font-size="12" font-weight="700" fill="#b5471a" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">高斯仍有尾巴</text>
+        <line x1="800" y1="70" x2="830" y2="70" stroke="#b5471a" stroke-width="2.2"/>
+        <text x="836" y="74" font-size="11" fill="#1c1915" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">N(0,σ²)</text>
+        <rect x="800" y="86" width="30" height="10" fill="#1f4d3a" fill-opacity="0.22" stroke="#1f4d3a"/>
+        <text x="836" y="96" font-size="11" fill="#1c1915" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">U，Var 相同</text>
+        <text x="78" y="348" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">U[−a,a] 的方差是 a²/3，令 a=σ√3 则与高斯同 RMS。均匀在 ±1.73σ 处概率直接掉到 0；高斯在那里还有 pdf，3σ 之外仍会抽到。</text>
+      </svg>
+      <p class="cap">先把 RMS 调成一样（均匀半宽 \(a=\sigma\sqrt{3}\approx 1.73\sigma\)）。均匀在 ±1.73σ 处突然截断；高斯在截断点之外还有面积。扫数字容限时均匀更「狠」，因为它会反复打到边界。</p>
+    </div>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 356" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="量级对照  ·  4 nm PLL σ≈200 fs  vs  本模块 jitter_pct=1（±10 ps）">
+        <rect width="1040" height="356" fill="#fffcf6"/>
+        <text x="20" y="22" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">量级对照  ·  4 nm PLL σ≈200 fs  vs  本模块 jitter_pct=1（±10 ps）</text>
+      <rect x="70" y="54" width="430" height="224" fill="#fffdf9" stroke="#ddd4c4"/>
+      <line x1="70.0" y1="54" x2="70.0" y2="278" stroke="#efe8d8"/>
+      <text x="70.0" y="294" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-1.2</text>
+      <line x1="177.5" y1="54" x2="177.5" y2="278" stroke="#efe8d8"/>
+      <text x="177.5" y="294" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-0.6</text>
+      <line x1="285.0" y1="54" x2="285.0" y2="278" stroke="#efe8d8"/>
+      <text x="285.0" y="294" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0</text>
+      <line x1="392.5" y1="54" x2="392.5" y2="278" stroke="#efe8d8"/>
+      <text x="392.5" y="294" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0.6</text>
+      <line x1="500.0" y1="54" x2="500.0" y2="278" stroke="#efe8d8"/>
+      <text x="500.0" y="294" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">1.2</text>
+      <line x1="70" y1="278" x2="500" y2="278" stroke="#1c1915" stroke-width="1.2"/>
+      <line x1="70" y1="54" x2="70" y2="278" stroke="#1c1915" stroke-width="1.2"/>
+      <text x="285" y="310" text-anchor="middle" font-size="12" fill="#1c1915" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">Δt [ps]  ·  放大看 PLL</text>
+        <path d="M177.50,278.00 L177.50,275.78 L178.93,275.50 L180.37,275.18 L181.80,274.84 L183.23,274.46 L184.67,274.03 L186.10,273.57 L187.53,273.05 L188.97,272.49 L190.40,271.87 L191.83,271.19 L193.27,270.45 L194.70,269.64 L196.13,268.76 L197.57,267.81 L199.00,266.77 L200.43,265.65 L201.87,264.44 L203.30,263.13 L204.73,261.73 L206.17,260.22 L207.60,258.60 L209.03,256.86 L210.47,255.01 L211.90,253.03 L213.33,250.93 L214.77,248.70 L216.20,246.34 L217.63,243.84 L219.07,241.20 L220.50,238.42 L221.93,235.50 L223.37,232.44 L224.80,229.23 L226.23,225.88 L227.67,222.39 L229.10,218.76 L230.53,215.00 L231.97,211.11 L233.40,207.08 L234.83,202.94 L236.27,198.68 L237.70,194.31 L239.13,189.84 L240.57,185.29 L242.00,180.65 L243.43,175.94 L244.87,171.18 L246.30,166.38 L247.73,161.54 L249.17,156.69 L250.60,151.84 L252.03,147.01 L253.47,142.21 L254.90,137.46 L256.33,132.77 L257.77,128.17 L259.20,123.67 L260.63,119.28 L262.07,115.04 L263.50,110.95 L264.93,107.02 L266.37,103.29 L267.80,99.76 L269.23,96.45 L270.67,93.38 L272.10,90.55 L273.53,87.98 L274.97,85.69 L276.40,83.68 L277.83,81.96 L279.27,80.54 L280.70,79.43 L282.13,78.64 L283.57,78.16 L285.00,78.00 L286.43,78.16 L287.87,78.64 L289.30,79.43 L290.73,80.54 L292.17,81.96 L293.60,83.68 L295.03,85.69 L296.47,87.98 L297.90,90.55 L299.33,93.38 L300.77,96.45 L302.20,99.76 L303.63,103.29 L305.07,107.02 L306.50,110.95 L307.93,115.04 L309.37,119.28 L310.80,123.67 L312.23,128.17 L313.67,132.77 L315.10,137.46 L316.53,142.21 L317.97,147.01 L319.40,151.84 L320.83,156.69 L322.27,161.54 L323.70,166.38 L325.13,171.18 L326.57,175.94 L328.00,180.65 L329.43,185.29 L330.87,189.84 L332.30,194.31 L333.73,198.68 L335.17,202.94 L336.60,207.08 L338.03,211.11 L339.47,215.00 L340.90,218.76 L342.33,222.39 L343.77,225.88 L345.20,229.23 L346.63,232.44 L348.07,235.50 L349.50,238.42 L350.93,241.20 L352.37,243.84 L353.80,246.34 L355.23,248.70 L356.67,250.93 L358.10,253.03 L359.53,255.01 L360.97,256.86 L362.40,258.60 L363.83,260.22 L365.27,261.73 L366.70,263.13 L368.13,264.44 L369.57,265.65 L371.00,266.77 L372.43,267.81 L373.87,268.76 L375.30,269.64 L376.73,270.45 L378.17,271.19 L379.60,271.87 L381.03,272.49 L382.47,273.05 L383.90,273.57 L385.33,274.03 L386.77,274.46 L388.20,274.84 L389.63,275.18 L391.07,275.50 L392.50,275.78 L392.50,278.00 Z" fill="#b5471a" fill-opacity="0.22"/>
+        <path d="M70.00,278.00 L71.43,278.00 L72.87,278.00 L74.30,278.00 L75.73,278.00 L77.17,278.00 L78.60,278.00 L80.03,278.00 L81.47,278.00 L82.90,278.00 L84.33,278.00 L85.77,278.00 L87.20,278.00 L88.63,278.00 L90.07,278.00 L91.50,278.00 L92.93,278.00 L94.37,278.00 L95.80,278.00 L97.23,278.00 L98.67,278.00 L100.10,278.00 L101.53,278.00 L102.97,278.00 L104.40,278.00 L105.83,278.00 L107.27,278.00 L108.70,278.00 L110.13,278.00 L111.57,278.00 L113.00,278.00 L114.43,278.00 L115.87,278.00 L117.30,278.00 L118.73,278.00 L120.17,277.99 L121.60,277.99 L123.03,277.99 L124.47,277.99 L125.90,277.99 L127.33,277.99 L128.77,277.99 L130.20,277.98 L131.63,277.98 L133.07,277.98 L134.50,277.97 L135.93,277.97 L137.37,277.96 L138.80,277.95 L140.23,277.94 L141.67,277.93 L143.10,277.92 L144.53,277.91 L145.97,277.89 L147.40,277.87 L148.83,277.85 L150.27,277.83 L151.70,277.80 L153.13,277.77 L154.57,277.73 L156.00,277.69 L157.43,277.65 L158.87,277.59 L160.30,277.53 L161.73,277.46 L163.17,277.38 L164.60,277.29 L166.03,277.19 L167.47,277.08 L168.90,276.95 L170.33,276.80 L171.77,276.64 L173.20,276.46 L174.63,276.26 L176.07,276.03 L177.50,275.78 L178.93,275.50 L180.37,275.18 L181.80,274.84 L183.23,274.46 L184.67,274.03 L186.10,273.57 L187.53,273.05 L188.97,272.49 L190.40,271.87 L191.83,271.19 L193.27,270.45 L194.70,269.64 L196.13,268.76 L197.57,267.81 L199.00,266.77 L200.43,265.65 L201.87,264.44 L203.30,263.13 L204.73,261.73 L206.17,260.22 L207.60,258.60 L209.03,256.86 L210.47,255.01 L211.90,253.03 L213.33,250.93 L214.77,248.70 L216.20,246.34 L217.63,243.84 L219.07,241.20 L220.50,238.42 L221.93,235.50 L223.37,232.44 L224.80,229.23 L226.23,225.88 L227.67,222.39 L229.10,218.76 L230.53,215.00 L231.97,211.11 L233.40,207.08 L234.83,202.94 L236.27,198.68 L237.70,194.31 L239.13,189.84 L240.57,185.29 L242.00,180.65 L243.43,175.94 L244.87,171.18 L246.30,166.38 L247.73,161.54 L249.17,156.69 L250.60,151.84 L252.03,147.01 L253.47,142.21 L254.90,137.46 L256.33,132.77 L257.77,128.17 L259.20,123.67 L260.63,119.28 L262.07,115.04 L263.50,110.95 L264.93,107.02 L266.37,103.29 L267.80,99.76 L269.23,96.45 L270.67,93.38 L272.10,90.55 L273.53,87.98 L274.97,85.69 L276.40,83.68 L277.83,81.96 L279.27,80.54 L280.70,79.43 L282.13,78.64 L283.57,78.16 L285.00,78.00 L286.43,78.16 L287.87,78.64 L289.30,79.43 L290.73,80.54 L292.17,81.96 L293.60,83.68 L295.03,85.69 L296.47,87.98 L297.90,90.55 L299.33,93.38 L300.77,96.45 L302.20,99.76 L303.63,103.29 L305.07,107.02 L306.50,110.95 L307.93,115.04 L309.37,119.28 L310.80,123.67 L312.23,128.17 L313.67,132.77 L315.10,137.46 L316.53,142.21 L317.97,147.01 L319.40,151.84 L320.83,156.69 L322.27,161.54 L323.70,166.38 L325.13,171.18 L326.57,175.94 L328.00,180.65 L329.43,185.29 L330.87,189.84 L332.30,194.31 L333.73,198.68 L335.17,202.94 L336.60,207.08 L338.03,211.11 L339.47,215.00 L340.90,218.76 L342.33,222.39 L343.77,225.88 L345.20,229.23 L346.63,232.44 L348.07,235.50 L349.50,238.42 L350.93,241.20 L352.37,243.84 L353.80,246.34 L355.23,248.70 L356.67,250.93 L358.10,253.03 L359.53,255.01 L360.97,256.86 L362.40,258.60 L363.83,260.22 L365.27,261.73 L366.70,263.13 L368.13,264.44 L369.57,265.65 L371.00,266.77 L372.43,267.81 L373.87,268.76 L375.30,269.64 L376.73,270.45 L378.17,271.19 L379.60,271.87 L381.03,272.49 L382.47,273.05 L383.90,273.57 L385.33,274.03 L386.77,274.46 L388.20,274.84 L389.63,275.18 L391.07,275.50 L392.50,275.78 L393.93,276.03 L395.37,276.26 L396.80,276.46 L398.23,276.64 L399.67,276.80 L401.10,276.95 L402.53,277.08 L403.97,277.19 L405.40,277.29 L406.83,277.38 L408.27,277.46 L409.70,277.53 L411.13,277.59 L412.57,277.65 L414.00,277.69 L415.43,277.73 L416.87,277.77 L418.30,277.80 L419.73,277.83 L421.17,277.85 L422.60,277.87 L424.03,277.89 L425.47,277.91 L426.90,277.92 L428.33,277.93 L429.77,277.94 L431.20,277.95 L432.63,277.96 L434.07,277.97 L435.50,277.97 L436.93,277.98 L438.37,277.98 L439.80,277.98 L441.23,277.99 L442.67,277.99 L444.10,277.99 L445.53,277.99 L446.97,277.99 L448.40,277.99 L449.83,277.99 L451.27,278.00 L452.70,278.00 L454.13,278.00 L455.57,278.00 L457.00,278.00 L458.43,278.00 L459.87,278.00 L461.30,278.00 L462.73,278.00 L464.17,278.00 L465.60,278.00 L467.03,278.00 L468.47,278.00 L469.90,278.00 L471.33,278.00 L472.77,278.00 L474.20,278.00 L475.63,278.00 L477.07,278.00 L478.50,278.00 L479.93,278.00 L481.37,278.00 L482.80,278.00 L484.23,278.00 L485.67,278.00 L487.10,278.00 L488.53,278.00 L489.97,278.00 L491.40,278.00 L492.83,278.00 L494.27,278.00 L495.70,278.00 L497.13,278.00 L498.57,278.00 L500.00,278.00" fill="none" stroke="#b5471a" stroke-width="2.2"/>
+        <line x1="392.5" y1="54" x2="392.5" y2="278" stroke="#b5471a" stroke-dasharray="4 3" stroke-opacity="0.7"/>
+        <line x1="177.5" y1="54" x2="177.5" y2="278" stroke="#b5471a" stroke-dasharray="4 3" stroke-opacity="0.7"/>
+        <text x="285.0" y="46" text-anchor="middle" font-size="13" font-weight="700" fill="#b5471a" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">N(0, 200 fs²)  ·  3σ ≈ 0.6 ps</text>
+        <text x="400" y="70" font-size="11" fill="#b5471a" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">+3σ</text>
+        <text x="155" y="70" font-size="11" fill="#b5471a" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">−3σ</text>
+      <rect x="560" y="54" width="450" height="224" fill="#fffdf9" stroke="#ddd4c4"/>
+      <line x1="560.0" y1="54" x2="560.0" y2="278" stroke="#efe8d8"/>
+      <text x="560.0" y="294" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-12</text>
+      <line x1="597.5" y1="54" x2="597.5" y2="278" stroke="#efe8d8"/>
+      <text x="597.5" y="294" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-10</text>
+      <line x1="785.0" y1="54" x2="785.0" y2="278" stroke="#efe8d8"/>
+      <text x="785.0" y="294" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0</text>
+      <line x1="972.5" y1="54" x2="972.5" y2="278" stroke="#efe8d8"/>
+      <text x="972.5" y="294" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">10</text>
+      <line x1="1010.0" y1="54" x2="1010.0" y2="278" stroke="#efe8d8"/>
+      <text x="1010.0" y="294" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">12</text>
+      <line x1="560" y1="278" x2="1010" y2="278" stroke="#1c1915" stroke-width="1.2"/>
+      <line x1="560" y1="54" x2="560" y2="278" stroke="#1c1915" stroke-width="1.2"/>
+      <text x="785" y="310" text-anchor="middle" font-size="12" fill="#1c1915" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">Δt [ps]  ·  LFSR 1%</text>
+        <rect x="597.50" y="146.24" width="375.00" height="131.76" fill="#1f4d3a" fill-opacity="0.28" stroke="#1f4d3a" stroke-width="1.8"/>
+        <rect x="773.75" y="62.0" width="22.50" height="216.0" fill="#b5471a" fill-opacity="0.45"/>
+        <text x="785.0" y="46" text-anchor="middle" font-size="13" font-weight="700" fill="#1f4d3a" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">U[−10 ps, +10 ps]  ·  每个周期都能打满</text>
+        <text x="807.5" y="76" font-size="11" fill="#b5471a" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">橙条 = 左图整根 3σ 放到右图尺度</text>
+        <text x="70" y="338" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">左图横轴 ±1.2 ps，右图 ±12 ps，差 10 倍。200 fs 的高斯在右图里只是中间那条细橙缝；LFSR ±10 ps 是 50 倍宽的矩形，每个周期等概率打到边沿。</text>
+      </svg>
+      <p class="cap">再看真实量级。左图把 200 fs 的高斯放大到 ±1.2 ps 才能看清钟形；右图是本模块 1% 的 ±10 ps 矩形，中间那条细橙缝才是左图整根 3σ。差大约 50 倍，不能互相替代。</p>
+    </div>
+
+    <p>所以 <code>clk_gen_frac</code> 适合「LLC 在夸张抖动下会不会功能错」；不适合「这块 PLL 的相位噪声是否达标」。</p>
+
+    <h3 id="pllrms-ams">Verilog-AMS 是什么</h3>
+    <p><strong>Verilog-AMS</strong> 的英语全称是 <em>Verilog Analog/Mixed-Signal</em>（Accellera 标准），是 Verilog 的模拟+数字混合扩展。纯模拟子集叫 <strong>Verilog-A</strong>（<em>Verilog Analog</em>）。Cadence Spectre、Siemens Questa-AMS、Synopsys VCS-AMS 都能跑。</p>
+    <p>数字 Verilog 只有 0/1/X/Z 和离散时刻；PLL 的 VCO、电荷泵、环路滤波是连续电压/相位。AMS 用 <code>electrical</code> 节点、\(V(a,b)\)、\(I(a,b)\)，以及：</p>
+    <ul>
+      <li><code>ddt()</code> / <code>idt()</code>：微积分，用来写 VCO \(\omega=K_{\mathrm{VCO}}V_{\mathrm{ctrl}}\)</li>
+      <li><code>white_noise()</code> / <code>flicker_noise()</code>：在小信号交流分析里直接出相位噪声谱 \(L(f)\)</li>
+      <li><code>wreal</code> 或 <code>real</code>：验证用行为模型，不建晶体管</li>
+    </ul>
+    <p>模拟团队交给数字 TB 的「PLL 行为模型」通常长这样（示意）：</p>
+    <pre><code>// Verilog-A / Verilog-AMS 行为 VCO：相位累加 + 噪声
+analog begin
+  freq = f0 + kvco * V(vctrl);
+  phase = idt(2*`M_PI*freq, 0);
+  // 热噪声：白噪声电流/电压，AC 分析得到 L(f)
+  I(nout) &lt;+ white_noise(4*`P_K*$temperature/r_n, "thermal");
+  V(clk)  &lt;+ (sin(phase) &gt; 0) ? vdd : 0;
+end</code></pre>
+    <p>瞬态仿真里，白噪声在时间上表现为近似高斯的边沿抖动，RMS 由噪声源功率和环路带宽共同决定，自然落到百 fs 而不是 10 ps。数字 DUT 仍用 Verilog；只有时钟源这一块走 AMS，这叫 <em>mixed-signal co-simulation</em>（混合信号协同仿真）。</p>
+    <p>没有 AMS 许可证时，数字仿真器里用 <code>real</code> 延迟近似（下面的 <code>$dist_normal</code>）。频谱不会和 \(L(f)\) 一致——没有环路滤波，抖动是白的——但边沿的一阶统计（均值、RMS）可以对上。</p>
+
+    <h3 id="pllrms-dist"><code>$dist_normal</code> 是什么</h3>
+    <p>IEEE 1364 / SystemVerilog 的<strong>系统函数</strong>：按<strong>正态分布</strong>（高斯，<em>normal distribution</em>）抽一个整数。不是 Verilog-AMS 专有，普通 VCS / Xcelium / Questa 数字仿真就能调。</p>
+    <div class="eqs">
+      <p class="eq-cap">原型。返回值是 integer；mean、std 也按整数理解</p>
+      <div>\[
+        \texttt{\$dist\_normal}(\mathit{seed},\,\mu,\,\sigma)
+          \;\sim\;
+          \mathcal{N}(\mu,\sigma^{2})\ \text{再四舍五入到整数}
+      \]</div>
+    </div>
+    <pre><code>integer seed;
+real    period_ps, jitter_ps, sigma_ps;
+initial seed = 1;
+sigma_ps = 0.20;                 // 200 fs = 0.20 ps  RMS
+forever begin
+  // std=1000 时返回大约 ±数千的整数，再缩放到 σ
+  jitter_ps = sigma_ps * ($dist_normal(seed, 0, 1000) / 1000.0);
+  period_ps = 1000.0 + jitter_ps;   // 1 GHz 中心
+  clk = 1;
+  #(0.5 * period_ps * 1ps);
+  clk = 0;
+  #(0.5 * period_ps * 1ps);
+end</code></pre>
+    <p><code>seed</code> 是 inout：每次调用会被更新，所以序列可重复。均值 0、标准差 \(\sigma\) 就是 RMS（高斯零均值时 RMS = \(\sigma\)）。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 368" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="$dist_normal(seed, 0, 3)  ·  连续高斯被切成宽为 1 的整数柱">
+        <rect width="1040" height="368" fill="#fffcf6"/>
+        <text x="20" y="22" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">$dist_normal(seed, 0, 3)  ·  连续高斯被切成宽为 1 的整数柱</text>
+      <rect x="78" y="48" width="912" height="244" fill="#fffdf9" stroke="#ddd4c4"/>
+      <line x1="106.5" y1="48" x2="106.5" y2="292" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="106.5" y1="292" x2="106.5" y2="297" stroke="#5c564c"/>
+      <text x="106.5" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-12</text>
+      <line x1="213.4" y1="48" x2="213.4" y2="292" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="213.4" y1="292" x2="213.4" y2="297" stroke="#5c564c"/>
+      <text x="213.4" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-9</text>
+      <line x1="320.2" y1="48" x2="320.2" y2="292" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="320.2" y1="292" x2="320.2" y2="297" stroke="#5c564c"/>
+      <text x="320.2" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-6</text>
+      <line x1="427.1" y1="48" x2="427.1" y2="292" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="427.1" y1="292" x2="427.1" y2="297" stroke="#5c564c"/>
+      <text x="427.1" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">-3</text>
+      <line x1="534.0" y1="48" x2="534.0" y2="292" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="534.0" y1="292" x2="534.0" y2="297" stroke="#5c564c"/>
+      <text x="534.0" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0</text>
+      <line x1="640.9" y1="48" x2="640.9" y2="292" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="640.9" y1="292" x2="640.9" y2="297" stroke="#5c564c"/>
+      <text x="640.9" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">3</text>
+      <line x1="747.8" y1="48" x2="747.8" y2="292" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="747.8" y1="292" x2="747.8" y2="297" stroke="#5c564c"/>
+      <text x="747.8" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">6</text>
+      <line x1="854.6" y1="48" x2="854.6" y2="292" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="854.6" y1="292" x2="854.6" y2="297" stroke="#5c564c"/>
+      <text x="854.6" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">9</text>
+      <line x1="961.5" y1="48" x2="961.5" y2="292" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="961.5" y1="292" x2="961.5" y2="297" stroke="#5c564c"/>
+      <text x="961.5" y="310" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">12</text>
+      <line x1="78" y1="292.0" x2="990" y2="292.0" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="73" y1="292.0" x2="78" y2="292.0" stroke="#5c564c"/>
+      <text x="70" y="296.0" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0</text>
+      <line x1="78" y1="229.5" x2="990" y2="229.5" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="73" y1="229.5" x2="78" y2="229.5" stroke="#5c564c"/>
+      <text x="70" y="233.5" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0.04</text>
+      <line x1="78" y1="167.0" x2="990" y2="167.0" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="73" y1="167.0" x2="78" y2="167.0" stroke="#5c564c"/>
+      <text x="70" y="171.0" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0.08</text>
+      <line x1="78" y1="104.5" x2="990" y2="104.5" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="73" y1="104.5" x2="78" y2="104.5" stroke="#5c564c"/>
+      <text x="70" y="108.5" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0.12</text>
+      <line x1="78" y1="292" x2="990" y2="292" stroke="#1c1915" stroke-width="1.2"/>
+      <line x1="78" y1="48" x2="78" y2="292" stroke="#1c1915" stroke-width="1.2"/>
+      <text x="534" y="328" text-anchor="middle" font-size="12" fill="#1c1915" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">返回的整数 k</text>
+      <text x="18" y="170" text-anchor="middle" font-size="12" fill="#1c1915" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif" transform="rotate(-90 18 170)">P(K = k)</text>
+        <rect x="91.54" y="291.93" width="29.93" height="0.07" fill="#1f4d3a" fill-opacity="0.55" stroke="#1f4d3a" stroke-width="0.8"/>
+        <rect x="127.16" y="291.74" width="29.93" height="0.26" fill="#1f4d3a" fill-opacity="0.55" stroke="#1f4d3a" stroke-width="0.8"/>
+        <rect x="162.79" y="291.16" width="29.93" height="0.84" fill="#1f4d3a" fill-opacity="0.55" stroke="#1f4d3a" stroke-width="0.8"/>
+        <rect x="198.41" y="289.61" width="29.93" height="2.39" fill="#1f4d3a" fill-opacity="0.55" stroke="#1f4d3a" stroke-width="0.8"/>
+        <rect x="234.04" y="285.90" width="29.93" height="6.10" fill="#1f4d3a" fill-opacity="0.55" stroke="#1f4d3a" stroke-width="0.8"/>
+        <rect x="269.66" y="278.06" width="29.93" height="13.94" fill="#1f4d3a" fill-opacity="0.55" stroke="#1f4d3a" stroke-width="0.8"/>
+        <rect x="305.29" y="263.50" width="29.93" height="28.50" fill="#1f4d3a" fill-opacity="0.55" stroke="#1f4d3a" stroke-width="0.8"/>
+        <rect x="340.91" y="239.78" width="29.93" height="52.22" fill="#1f4d3a" fill-opacity="0.55" stroke="#1f4d3a" stroke-width="0.8"/>
+        <rect x="376.54" y="206.29" width="29.93" height="85.71" fill="#1f4d3a" fill-opacity="0.55" stroke="#1f4d3a" stroke-width="0.8"/>
+        <rect x="412.16" y="166.00" width="29.93" height="126.00" fill="#1f4d3a" fill-opacity="0.55" stroke="#1f4d3a" stroke-width="0.8"/>
+        <rect x="447.79" y="126.08" width="29.93" height="165.92" fill="#1f4d3a" fill-opacity="0.55" stroke="#1f4d3a" stroke-width="0.8"/>
+        <rect x="483.41" y="96.29" width="29.93" height="195.71" fill="#1f4d3a" fill-opacity="0.55" stroke="#1f4d3a" stroke-width="0.8"/>
+        <rect x="519.04" y="85.22" width="29.93" height="206.78" fill="#1f4d3a" fill-opacity="0.55" stroke="#1f4d3a" stroke-width="0.8"/>
+        <rect x="554.66" y="96.29" width="29.93" height="195.71" fill="#1f4d3a" fill-opacity="0.55" stroke="#1f4d3a" stroke-width="0.8"/>
+        <rect x="590.29" y="126.08" width="29.93" height="165.92" fill="#1f4d3a" fill-opacity="0.55" stroke="#1f4d3a" stroke-width="0.8"/>
+        <rect x="625.91" y="166.00" width="29.93" height="126.00" fill="#1f4d3a" fill-opacity="0.55" stroke="#1f4d3a" stroke-width="0.8"/>
+        <rect x="661.54" y="206.29" width="29.93" height="85.71" fill="#1f4d3a" fill-opacity="0.55" stroke="#1f4d3a" stroke-width="0.8"/>
+        <rect x="697.16" y="239.78" width="29.93" height="52.22" fill="#1f4d3a" fill-opacity="0.55" stroke="#1f4d3a" stroke-width="0.8"/>
+        <rect x="732.79" y="263.50" width="29.93" height="28.50" fill="#1f4d3a" fill-opacity="0.55" stroke="#1f4d3a" stroke-width="0.8"/>
+        <rect x="768.41" y="278.06" width="29.93" height="13.94" fill="#1f4d3a" fill-opacity="0.55" stroke="#1f4d3a" stroke-width="0.8"/>
+        <rect x="804.04" y="285.90" width="29.93" height="6.10" fill="#1f4d3a" fill-opacity="0.55" stroke="#1f4d3a" stroke-width="0.8"/>
+        <rect x="839.66" y="289.61" width="29.93" height="2.39" fill="#1f4d3a" fill-opacity="0.55" stroke="#1f4d3a" stroke-width="0.8"/>
+        <rect x="875.29" y="291.16" width="29.93" height="0.84" fill="#1f4d3a" fill-opacity="0.55" stroke="#1f4d3a" stroke-width="0.8"/>
+        <rect x="910.91" y="291.74" width="29.93" height="0.26" fill="#1f4d3a" fill-opacity="0.55" stroke="#1f4d3a" stroke-width="0.8"/>
+        <rect x="946.54" y="291.93" width="29.93" height="0.07" fill="#1f4d3a" fill-opacity="0.55" stroke="#1f4d3a" stroke-width="0.8"/>
+        <path d="M78.00,291.98 L80.28,291.97 L82.56,291.97 L84.84,291.97 L87.12,291.97 L89.40,291.96 L91.68,291.96 L93.96,291.96 L96.24,291.95 L98.52,291.95 L100.80,291.94 L103.08,291.94 L105.36,291.93 L107.64,291.93 L109.92,291.92 L112.20,291.91 L114.48,291.91 L116.76,291.90 L119.04,291.89 L121.32,291.88 L123.60,291.87 L125.88,291.86 L128.16,291.85 L130.44,291.83 L132.72,291.82 L135.00,291.80 L137.28,291.79 L139.56,291.77 L141.84,291.75 L144.12,291.73 L146.40,291.71 L148.68,291.69 L150.96,291.66 L153.24,291.64 L155.52,291.61 L157.80,291.58 L160.08,291.54 L162.36,291.51 L164.64,291.47 L166.92,291.43 L169.20,291.39 L171.48,291.34 L173.76,291.29 L176.04,291.24 L178.32,291.18 L180.60,291.12 L182.88,291.06 L185.16,290.99 L187.44,290.92 L189.72,290.84 L192.00,290.76 L194.28,290.67 L196.56,290.58 L198.84,290.48 L201.12,290.37 L203.40,290.26 L205.68,290.15 L207.96,290.02 L210.24,289.89 L212.52,289.75 L214.80,289.60 L217.08,289.44 L219.36,289.27 L221.64,289.10 L223.92,288.91 L226.20,288.72 L228.48,288.51 L230.76,288.29 L233.04,288.06 L235.32,287.82 L237.60,287.56 L239.88,287.29 L242.16,287.01 L244.44,286.71 L246.72,286.40 L249.00,286.07 L251.28,285.72 L253.56,285.36 L255.84,284.98 L258.12,284.58 L260.40,284.16 L262.68,283.72 L264.96,283.26 L267.24,282.78 L269.52,282.28 L271.80,281.75 L274.08,281.21 L276.36,280.63 L278.64,280.04 L280.92,279.41 L283.20,278.77 L285.48,278.09 L287.76,277.38 L290.04,276.65 L292.32,275.89 L294.60,275.10 L296.88,274.27 L299.16,273.42 L301.44,272.53 L303.72,271.61 L306.00,270.66 L308.28,269.67 L310.56,268.64 L312.84,267.58 L315.12,266.49 L317.40,265.36 L319.68,264.18 L321.96,262.98 L324.24,261.73 L326.52,260.44 L328.80,259.11 L331.08,257.75 L333.36,256.34 L335.64,254.89 L337.92,253.40 L340.20,251.87 L342.48,250.29 L344.76,248.68 L347.04,247.02 L349.32,245.32 L351.60,243.58 L353.88,241.80 L356.16,239.97 L358.44,238.10 L360.72,236.19 L363.00,234.24 L365.28,232.25 L367.56,230.22 L369.84,228.14 L372.12,226.03 L374.40,223.88 L376.68,221.69 L378.96,219.47 L381.24,217.20 L383.52,214.90 L385.80,212.57 L388.08,210.21 L390.36,207.81 L392.64,205.38 L394.92,202.92 L397.20,200.43 L399.48,197.92 L401.76,195.38 L404.04,192.82 L406.32,190.24 L408.60,187.63 L410.88,185.01 L413.16,182.37 L415.44,179.72 L417.72,177.06 L420.00,174.39 L422.28,171.71 L424.56,169.02 L426.84,166.34 L429.12,163.65 L431.40,160.96 L433.68,158.28 L435.96,155.61 L438.24,152.95 L440.52,150.29 L442.80,147.66 L445.08,145.04 L447.36,142.44 L449.64,139.87 L451.92,137.32 L454.20,134.80 L456.48,132.31 L458.76,129.86 L461.04,127.44 L463.32,125.07 L465.60,122.73 L467.88,120.45 L470.16,118.21 L472.44,116.02 L474.72,113.88 L477.00,111.80 L479.28,109.78 L481.56,107.82 L483.84,105.93 L486.12,104.10 L488.40,102.34 L490.68,100.65 L492.96,99.03 L495.24,97.48 L497.52,96.02 L499.80,94.63 L502.08,93.32 L504.36,92.10 L506.64,90.96 L508.92,89.90 L511.20,88.94 L513.48,88.06 L515.76,87.27 L518.04,86.57 L520.32,85.96 L522.60,85.44 L524.88,85.02 L527.16,84.69 L529.44,84.45 L531.72,84.31 L534.00,84.26 L536.28,84.31 L538.56,84.45 L540.84,84.69 L543.12,85.02 L545.40,85.44 L547.68,85.96 L549.96,86.57 L552.24,87.27 L554.52,88.06 L556.80,88.94 L559.08,89.90 L561.36,90.96 L563.64,92.10 L565.92,93.32 L568.20,94.63 L570.48,96.02 L572.76,97.48 L575.04,99.03 L577.32,100.65 L579.60,102.34 L581.88,104.10 L584.16,105.93 L586.44,107.82 L588.72,109.78 L591.00,111.80 L593.28,113.88 L595.56,116.02 L597.84,118.21 L600.12,120.45 L602.40,122.73 L604.68,125.07 L606.96,127.44 L609.24,129.86 L611.52,132.31 L613.80,134.80 L616.08,137.32 L618.36,139.87 L620.64,142.44 L622.92,145.04 L625.20,147.66 L627.48,150.29 L629.76,152.95 L632.04,155.61 L634.32,158.28 L636.60,160.96 L638.88,163.65 L641.16,166.34 L643.44,169.02 L645.72,171.71 L648.00,174.39 L650.28,177.06 L652.56,179.72 L654.84,182.37 L657.12,185.01 L659.40,187.63 L661.68,190.24 L663.96,192.82 L666.24,195.38 L668.52,197.92 L670.80,200.43 L673.08,202.92 L675.36,205.38 L677.64,207.81 L679.92,210.21 L682.20,212.57 L684.48,214.90 L686.76,217.20 L689.04,219.47 L691.32,221.69 L693.60,223.88 L695.88,226.03 L698.16,228.14 L700.44,230.22 L702.72,232.25 L705.00,234.24 L707.28,236.19 L709.56,238.10 L711.84,239.97 L714.12,241.80 L716.40,243.58 L718.68,245.32 L720.96,247.02 L723.24,248.68 L725.52,250.29 L727.80,251.87 L730.08,253.40 L732.36,254.89 L734.64,256.34 L736.92,257.75 L739.20,259.11 L741.48,260.44 L743.76,261.73 L746.04,262.98 L748.32,264.18 L750.60,265.36 L752.88,266.49 L755.16,267.58 L757.44,268.64 L759.72,269.67 L762.00,270.66 L764.28,271.61 L766.56,272.53 L768.84,273.42 L771.12,274.27 L773.40,275.10 L775.68,275.89 L777.96,276.65 L780.24,277.38 L782.52,278.09 L784.80,278.77 L787.08,279.41 L789.36,280.04 L791.64,280.63 L793.92,281.21 L796.20,281.75 L798.48,282.28 L800.76,282.78 L803.04,283.26 L805.32,283.72 L807.60,284.16 L809.88,284.58 L812.16,284.98 L814.44,285.36 L816.72,285.72 L819.00,286.07 L821.28,286.40 L823.56,286.71 L825.84,287.01 L828.12,287.29 L830.40,287.56 L832.68,287.82 L834.96,288.06 L837.24,288.29 L839.52,288.51 L841.80,288.72 L844.08,288.91 L846.36,289.10 L848.64,289.27 L850.92,289.44 L853.20,289.60 L855.48,289.75 L857.76,289.89 L860.04,290.02 L862.32,290.15 L864.60,290.26 L866.88,290.37 L869.16,290.48 L871.44,290.58 L873.72,290.67 L876.00,290.76 L878.28,290.84 L880.56,290.92 L882.84,290.99 L885.12,291.06 L887.40,291.12 L889.68,291.18 L891.96,291.24 L894.24,291.29 L896.52,291.34 L898.80,291.39 L901.08,291.43 L903.36,291.47 L905.64,291.51 L907.92,291.54 L910.20,291.58 L912.48,291.61 L914.76,291.64 L917.04,291.66 L919.32,291.69 L921.60,291.71 L923.88,291.73 L926.16,291.75 L928.44,291.77 L930.72,291.79 L933.00,291.80 L935.28,291.82 L937.56,291.83 L939.84,291.85 L942.12,291.86 L944.40,291.87 L946.68,291.88 L948.96,291.89 L951.24,291.90 L953.52,291.91 L955.80,291.91 L958.08,291.92 L960.36,291.93 L962.64,291.93 L964.92,291.94 L967.20,291.94 L969.48,291.95 L971.76,291.95 L974.04,291.96 L976.32,291.96 L978.60,291.96 L980.88,291.97 L983.16,291.97 L985.44,291.97 L987.72,291.97 L990.00,291.98" fill="none" stroke="#b5471a" stroke-width="2.2"/>
+        <line x1="800" y1="68" x2="832" y2="68" stroke="#b5471a" stroke-width="2.2"/>
+        <text x="838" y="72" font-size="11" fill="#1c1915" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">连续 N(0, 3²)</text>
+        <rect x="800" y="84" width="32" height="10" fill="#1f4d3a" fill-opacity="0.55" stroke="#1f4d3a"/>
+        <text x="838" y="94" font-size="11" fill="#1c1915" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">$dist_normal 取整</text>
+        <text x="78" y="348" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">柱高 = P(k−0.5 &lt; X &lt; k+0.5)。函数只返回整数，飞秒级要把 σ 先放大再除回去，否则 0.20 ps 会被全部量化成 0。</text>
+      </svg>
+      <p class="cap">连续高斯（橙线）被切成宽为 1 的整数柱。\(P(K=k)=P(k-0.5\lt X\lt k+0.5)\)。所以 <code>$dist_normal</code> 不能直接吐飞秒：要把 σ 放大成较大整数再缩回去。</p>
+    </div>
+
+    <p>注意：标准 Verilog 的 <code>$dist_normal</code> <strong>不返回 real</strong>。要飞秒级，先用较大的整数 \(\sigma\)（如上 1000）再除回去，或自己写 <strong>Box–Muller</strong>（<em>Box–Muller transform</em>）：两个独立均匀随机数变成一个标准正态。</p>
+    <pre><code>function automatic real gauss_box_muller(inout int seed);
+  real u1, u2;
+  u1 = ($urandom(seed) + 1.0) / 4294967296.0;  // (0,1]
+  u2 = ($urandom(seed) + 1.0) / 4294967296.0;
+  return $sqrt(-2.0*$ln(u1)) * $cos(2.0*`M_PI*u2);
+endfunction
+// 使用：jitter_ps = 0.20 * gauss_box_muller(seed);  // σ = 200 fs</code></pre>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 356" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Box–Muller 变换  ·  √(−2 ln U₁) 把均匀数拉成高斯半径">
+        <rect width="1040" height="356" fill="#fffcf6"/>
+        <text x="20" y="22" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">Box–Muller 变换  ·  √(−2 ln U₁) 把均匀数拉成高斯半径</text>
+      <rect x="70" y="52" width="430" height="226" fill="#fffdf9" stroke="#ddd4c4"/>
+      <line x1="70.0" y1="52" x2="70.0" y2="278" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="70.0" y1="278" x2="70.0" y2="283" stroke="#5c564c"/>
+      <text x="70.0" y="296" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0</text>
+      <line x1="177.5" y1="52" x2="177.5" y2="278" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="177.5" y1="278" x2="177.5" y2="283" stroke="#5c564c"/>
+      <text x="177.5" y="296" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0.25</text>
+      <line x1="285.0" y1="52" x2="285.0" y2="278" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="285.0" y1="278" x2="285.0" y2="283" stroke="#5c564c"/>
+      <text x="285.0" y="296" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0.5</text>
+      <line x1="392.5" y1="52" x2="392.5" y2="278" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="392.5" y1="278" x2="392.5" y2="283" stroke="#5c564c"/>
+      <text x="392.5" y="296" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0.75</text>
+      <line x1="500.0" y1="52" x2="500.0" y2="278" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="500.0" y1="278" x2="500.0" y2="283" stroke="#5c564c"/>
+      <text x="500.0" y="296" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">1</text>
+      <line x1="70" y1="278.0" x2="500" y2="278.0" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="65" y1="278.0" x2="70" y2="278.0" stroke="#5c564c"/>
+      <text x="62" y="282.0" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">0</text>
+      <line x1="70" y1="224.2" x2="500" y2="224.2" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="65" y1="224.2" x2="70" y2="224.2" stroke="#5c564c"/>
+      <text x="62" y="228.2" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">1</text>
+      <line x1="70" y1="170.4" x2="500" y2="170.4" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="65" y1="170.4" x2="70" y2="170.4" stroke="#5c564c"/>
+      <text x="62" y="174.4" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">2</text>
+      <line x1="70" y1="116.6" x2="500" y2="116.6" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="65" y1="116.6" x2="70" y2="116.6" stroke="#5c564c"/>
+      <text x="62" y="120.6" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">3</text>
+      <line x1="70" y1="62.8" x2="500" y2="62.8" stroke="#efe8d8" stroke-width="1"/>
+      <line x1="65" y1="62.8" x2="70" y2="62.8" stroke="#5c564c"/>
+      <text x="62" y="66.8" text-anchor="end" font-size="11" fill="#5c564c" font-family="Consolas, Liberation Mono, monospace">4</text>
+      <line x1="70" y1="278" x2="500" y2="278" stroke="#1c1915" stroke-width="1.2"/>
+      <line x1="70" y1="52" x2="70" y2="278" stroke="#1c1915" stroke-width="1.2"/>
+      <text x="285" y="314" text-anchor="middle" font-size="12" fill="#1c1915" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">U₁  ~  U(0,1]</text>
+      <text x="18" y="165" text-anchor="middle" font-size="12" fill="#1c1915" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif" transform="rotate(-90 18 165)">r = √(−2 ln U₁)</text>
+        <path d="M71.72,99.19 L73.14,109.22 L74.56,115.75 L75.99,120.67 L77.41,124.64 L78.83,127.99 L80.25,130.90 L81.67,133.48 L83.09,135.81 L84.52,137.92 L85.94,139.86 L87.36,141.67 L88.78,143.35 L90.20,144.93 L91.63,146.42 L93.05,147.83 L94.47,149.16 L95.89,150.44 L97.31,151.66 L98.74,152.83 L100.16,153.95 L101.58,155.03 L103.00,156.07 L104.42,157.08 L105.84,158.05 L107.27,158.99 L108.69,159.91 L110.11,160.80 L111.53,161.66 L112.95,162.50 L114.38,163.32 L115.80,164.12 L117.22,164.90 L118.64,165.66 L120.06,166.41 L121.49,167.13 L122.91,167.85 L124.33,168.55 L125.75,169.23 L127.17,169.91 L128.59,170.57 L130.02,171.21 L131.44,171.85 L132.86,172.48 L134.28,173.09 L135.70,173.70 L137.13,174.29 L138.55,174.88 L139.97,175.46 L141.39,176.03 L142.81,176.59 L144.24,177.14 L145.66,177.69 L147.08,178.23 L148.50,178.76 L149.92,179.29 L151.34,179.80 L152.77,180.32 L154.19,180.82 L155.61,181.32 L157.03,181.82 L158.45,182.31 L159.88,182.79 L161.30,183.27 L162.72,183.74 L164.14,184.21 L165.56,184.68 L166.99,185.13 L168.41,185.59 L169.83,186.04 L171.25,186.49 L172.67,186.93 L174.09,187.37 L175.52,187.80 L176.94,188.23 L178.36,188.66 L179.78,189.08 L181.20,189.50 L182.63,189.92 L184.05,190.33 L185.47,190.74 L186.89,191.15 L188.31,191.55 L189.73,191.96 L191.16,192.35 L192.58,192.75 L194.00,193.14 L195.42,193.53 L196.84,193.92 L198.27,194.30 L199.69,194.69 L201.11,195.07 L202.53,195.44 L203.95,195.82 L205.38,196.19 L206.80,196.56 L208.22,196.93 L209.64,197.30 L211.06,197.66 L212.48,198.02 L213.91,198.38 L215.33,198.74 L216.75,199.10 L218.17,199.45 L219.59,199.81 L221.02,200.16 L222.44,200.51 L223.86,200.85 L225.28,201.20 L226.70,201.54 L228.13,201.89 L229.55,202.23 L230.97,202.57 L232.39,202.91 L233.81,203.24 L235.23,203.58 L236.66,203.91 L238.08,204.25 L239.50,204.58 L240.92,204.91 L242.34,205.24 L243.77,205.56 L245.19,205.89 L246.61,206.22 L248.03,206.54 L249.45,206.86 L250.88,207.18 L252.30,207.51 L253.72,207.83 L255.14,208.14 L256.56,208.46 L257.98,208.78 L259.41,209.09 L260.83,209.41 L262.25,209.72 L263.67,210.04 L265.09,210.35 L266.52,210.66 L267.94,210.97 L269.36,211.28 L270.78,211.59 L272.20,211.90 L273.63,212.21 L275.05,212.51 L276.47,212.82 L277.89,213.13 L279.31,213.43 L280.73,213.73 L282.16,214.04 L283.58,214.34 L285.00,214.64 L286.42,214.95 L287.84,215.25 L289.27,215.55 L290.69,215.85 L292.11,216.15 L293.53,216.45 L294.95,216.75 L296.37,217.05 L297.80,217.34 L299.22,217.64 L300.64,217.94 L302.06,218.24 L303.48,218.53 L304.91,218.83 L306.33,219.13 L307.75,219.42 L309.17,219.72 L310.59,220.01 L312.02,220.31 L313.44,220.60 L314.86,220.90 L316.28,221.19 L317.70,221.48 L319.12,221.78 L320.55,222.07 L321.97,222.37 L323.39,222.66 L324.81,222.95 L326.23,223.25 L327.66,223.54 L329.08,223.83 L330.50,224.13 L331.92,224.42 L333.34,224.71 L334.77,225.01 L336.19,225.30 L337.61,225.59 L339.03,225.89 L340.45,226.18 L341.87,226.48 L343.30,226.77 L344.72,227.06 L346.14,227.36 L347.56,227.65 L348.98,227.95 L350.41,228.24 L351.83,228.54 L353.25,228.83 L354.67,229.13 L356.09,229.42 L357.52,229.72 L358.94,230.02 L360.36,230.31 L361.78,230.61 L363.20,230.91 L364.62,231.21 L366.05,231.51 L367.47,231.81 L368.89,232.11 L370.31,232.41 L371.73,232.71 L373.16,233.01 L374.58,233.31 L376.00,233.61 L377.42,233.92 L378.84,234.22 L380.27,234.53 L381.69,234.83 L383.11,235.14 L384.53,235.45 L385.95,235.75 L387.37,236.06 L388.80,236.37 L390.22,236.68 L391.64,237.00 L393.06,237.31 L394.48,237.62 L395.91,237.94 L397.33,238.25 L398.75,238.57 L400.17,238.89 L401.59,239.21 L403.01,239.53 L404.44,239.85 L405.86,240.17 L407.28,240.50 L408.70,240.82 L410.12,241.15 L411.55,241.48 L412.97,241.81 L414.39,242.14 L415.81,242.48 L417.23,242.81 L418.66,243.15 L420.08,243.49 L421.50,243.83 L422.92,244.18 L424.34,244.52 L425.76,244.87 L427.19,245.22 L428.61,245.58 L430.03,245.93 L431.45,246.29 L432.87,246.65 L434.30,247.01 L435.72,247.38 L437.14,247.75 L438.56,248.12 L439.98,248.50 L441.41,248.87 L442.83,249.26 L444.25,249.64 L445.67,250.03 L447.09,250.43 L448.51,250.82 L449.94,251.23 L451.36,251.63 L452.78,252.05 L454.20,252.46 L455.62,252.89 L457.05,253.31 L458.47,253.75 L459.89,254.19 L461.31,254.63 L462.73,255.09 L464.16,255.55 L465.58,256.02 L467.00,256.50 L468.42,256.98 L469.84,257.48 L471.26,257.99 L472.69,258.51 L474.11,259.04 L475.53,259.58 L476.95,260.14 L478.37,260.71 L479.80,261.31 L481.22,261.92 L482.64,262.55 L484.06,263.21 L485.48,263.90 L486.91,264.62 L488.33,265.38 L489.75,266.18 L491.17,267.04 L492.59,267.97 L494.01,268.99 L495.44,270.14 L496.86,271.48 L498.28,273.18" fill="none" stroke="#b5471a" stroke-width="2.2"/>
+        <circle cx="285.0" cy="214.6" r="4.5" fill="#b5471a"/>
+        <circle cx="91.5" cy="146.3" r="4.5" fill="#b5471a"/>
+        <circle cx="74.3" cy="114.7" r="4.5" fill="#b5471a"/>
+        <text x="293.6" y="206.5" font-size="11" fill="#b5471a" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">U=0.5 → 1.18σ</text>
+        <text x="104.4" y="136.2" font-size="11" fill="#b5471a" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">U=0.05 → 2.45σ</text>
+        <text x="164.6" y="44" text-anchor="middle" font-size="12" font-weight="700" fill="#1c1915" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">小 U₁ 被拉成大半径 = 高斯尾巴</text>
+        <circle cx="760" cy="168" r="108" fill="#fffdf9" stroke="#ddd4c4"/>
+        <circle cx="760" cy="168" r="24.5" fill="none" stroke="#b5471a" stroke-opacity="0.2" stroke-width="6"/>
+        <circle cx="760" cy="168" r="49.1" fill="none" stroke="#b5471a" stroke-opacity="0.16" stroke-width="6"/>
+        <circle cx="760" cy="168" r="73.6" fill="none" stroke="#b5471a" stroke-opacity="0.12" stroke-width="6"/>
+        <circle cx="760" cy="168" r="98.2" fill="none" stroke="#b5471a" stroke-opacity="0.08" stroke-width="6"/>
+        <line x1="644" y1="168" x2="876" y2="168" stroke="#5c564c" stroke-width="1"/>
+        <line x1="760" y1="52" x2="760" y2="284" stroke="#5c564c" stroke-width="1"/>
+        <line x1="760" y1="168" x2="821.3" y2="120.1" stroke="#1f4d3a" stroke-width="2"/>
+        <circle cx="821.3" cy="120.1" r="5" fill="#1f4d3a"/>
+        <line x1="821.3" y1="120.1" x2="821.3" y2="168" stroke="#b5471a" stroke-dasharray="4 3"/>
+        <circle cx="821.3" cy="168" r="5" fill="#b5471a"/>
+        <text x="829.3" y="184" font-size="12" font-weight="700" fill="#b5471a" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">Z = r cos θ</text>
+        <text x="882" y="164" font-size="11" fill="#5c564c" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">x</text>
+        <text x="766" y="48" font-size="11" fill="#5c564c" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">y</text>
+        <text x="760" y="42" text-anchor="middle" font-size="12" font-weight="700" fill="#1c1915" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">θ = 2π U₂，投影得一维正态</text>
+        <text x="760" y="304" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">环越往外越淡 = 二维高斯等高线</text>
+        <text x="70" y="338" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">Box–Muller：两个独立均匀数 → 半径 r（瑞利分布）和角度 θ。Z₀=r cos θ、Z₁=r sin θ 就是一对独立的 N(0,1)。U₁ 越小，r 越大，这就是高斯长尾巴的来源。</text>
+      </svg>
+      <p class="cap">左图：\(r=\sqrt{-2\ln U_1}\)。\(U_1\) 靠近 0 时半径被拉到 3σ、4σ，这就是高斯长尾巴从均匀数里长出来的方式。右图：再乘 \(\cos(2\pi U_2)\) 投影到横轴，得到一维 \(N(0,1)\)。</p>
+    </div>
+
+    <p>Verilog-A 里更地道的是 <code>white_noise</code>，不是 <code>$dist_normal</code>。数字 TB 没有模拟求解器时，才用 <code>$dist_normal</code> / Box–Muller 去调 <code>#delay</code>。</p>
+
+    <h3 id="pllrms-pick">三种抖动模型怎么选</h3>
+    <table>
+      <thead><tr><th>模型</th><th>分布</th><th>分辨率</th><th>频谱</th><th>用在</th></tr></thead>
+      <tbody>
+        <tr><td>LFSR + FINE（本模块）</td><td>均匀 \(\mathcal{U}[-\mathrm{amp},+\mathrm{amp}]\)</td><td>ps，可配 1%–10%</td><td>白、周期间独立</td><td>LLC 功能 / 时序容限</td></tr>
+        <tr><td><code>$dist_normal</code> / Box–Muller + <code>#delay</code></td><td>高斯 \(\mathcal{N}(0,\sigma^2)\)</td><td>fs–ps</td><td>近似白（无环路整形）</td><td>数字仿真里粗看 RMS 容限</td></tr>
+        <tr><td>Verilog-AMS PLL 行为模型</td><td>高斯 + 环路滤波</td><td>由求解器步长决定</td><td>有 \(L(f)\)，带内被环路压低</td><td>时钟 IP / SerDes / 签核相位噪声</td></tr>
+      </tbody>
+    </table>
+    <div class="ok">验证 LLC 数字功能：继续用 <code>clk_gen_frac</code>，抖动从 0 开到几个百分点。验证「4 nm 1 GHz PLL 百 fs RMS 够不够」：向模拟组要 Verilog-AMS 模型，或至少用 <code>$dist_normal</code> 把 \(\sigma\) 设成 0.2 ps，不要把 <code>jitter_pct=1</code> 当成 PLL 指标。</div>
+
+    <h2 id="math">5. 公式与抖动</h2>
+    <div class="eqs">
+      <p class="eq-cap">记 \(W=\mathrm{ACC\_W}\)。相位增量与占空比阈值</p>
+      <div>\[
+        \mathrm{phase\_inc_{base}}
+          = \frac{\mathrm{freq\_hz}}{\mathrm{REF\_FREQ}}\cdot 2^{W}
+      \]</div>
+      <div>\[
+        \mathrm{duty\_thr_{base}}
+          = \frac{\mathrm{duty\_pct}}{100}\cdot 2^{W}
+      \]</div>
+      <p class="eq-cap">抖动幅度</p>
+      <div>\[
+        \mathrm{amp_{freq}}
+          = \mathrm{phase\_inc_{base}}\cdot\frac{\mathrm{jitter\_pct}}{100},
+        \qquad
+        \mathrm{amp_{duty}}
+          = \mathrm{duty\_thr_{base}}\cdot\frac{\mathrm{jitter\_pct}}{100}
+      \]</div>
+      <p class="eq-cap">每个输出周期（FINE）或每次累加器回绕（NCO）采样一次。pdf 是矩形，见 <a href="#lfsr">§3</a>；与高斯对照见 <a href="#pllrms-fs">§4</a></p>
+      <div>\[
+        \mathrm{off}\sim\mathcal{U}\bigl[-\mathrm{amp},\,+\mathrm{amp}\bigr]
+      \]</div>
+      <div>\[
+        \text{mode }1:\quad
+        \mathrm{inc_{eff}}
+          =\operatorname{clamp}(\mathrm{inc_{base}}+\mathrm{off},\,1,\,2^{W}-1)
+      \]</div>
+      <div>\[
+        \text{mode }2:\quad
+        \mathrm{thr_{eff}}
+          =\operatorname{clamp}(\mathrm{thr_{base}}+\mathrm{off},\,1,\,2^{W}-1)
+      \]</div>
+      <p class="eq-cap">FINE 边沿时间</p>
+      <div>\[
+        T_{\mathrm{ps}}
+          =\frac{2^{W}}{\mathrm{inc_{eff}}}\cdot\frac{10^{12}}{\mathrm{REF\_FREQ}}
+          \approx\frac{10^{12}}{\mathrm{freq\_hz}}
+      \]</div>
+      <div>\[
+        t_{\mathrm{high}}
+          =T_{\mathrm{ps}}\cdot\frac{\mathrm{thr_{eff}}}{2^{W}}
+      \]</div>
+    </div>
+    <p>4 GHz 参考、1 GHz 输出、\(W=32\) 时：\(\mathrm{phase\_inc_{base}}=2^{30}=\mathtt{0x4000\_0000}\)，\(\mathrm{duty\_thr}(50\%)=2^{31}=\mathtt{0x8000\_0000}\)。平均周期精确 \(1.000\,\mathrm{ns}\)。mode 1 改 \(\mathrm{inc}\) 是<strong>频率抖动</strong>，小百分比下与周期抖动互为相反数：\(+1\%\) 频率 \(\approx -1\%\) 周期。</p>
+    <table>
+      <thead><tr><th>jitter_mode</th><th>改哪个量</th><th>波形上看到什么</th></tr></thead>
+      <tbody>
+        <tr><td><code>0</code></td><td>不改</td><td>周期、占空比都恒定</td></tr>
+        <tr><td><code>1</code></td><td><code>phase_inc</code></td><td>周期在 T±jitter_pct% 附近跳；占空比比例保持</td></tr>
+        <tr><td><code>2</code></td><td><code>duty_thr</code></td><td>周期不变；高电平在 high±jitter_pct% 附近跳</td></tr>
+      </tbody>
+    </table>
+    <div class="note">抖动只在<strong>周期起点</strong>采样。LFSR 见 <a href="#lfsr">§3</a>（多项式 \(x^{32}+x^{22}+x^{2}+x+1\)，种子 <code>32'hDEAD_BEEF</code>）。下面波形表与 RTL 同一套数，不是示意。</div>
+
+    <h2 id="ports">6. 参数与端口</h2>
+    <table>
+      <thead><tr><th>名称</th><th>方向</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td><code>ACC_W</code></td><td>参数</td><td>相位位宽，默认 32。频率分辨率 REF/2³² ≈ 0.93 mHz @4 GHz</td></tr>
+        <tr><td><code>REF_FREQ</code></td><td>参数</td><td>参考频率（Hz），默认 <code>32'd4_000_000_000</code>（必须写成无符号，否则 VCS 把 4e9 截成有符号 32 位）。FINE 模式只当 Q 格式的尺子，不需要真的 4 GHz 时钟</td></tr>
+        <tr><td><code>FINE_EDGE</code></td><td>参数</td><td>1：TB 插值边沿（默认）；0：数字 NCO</td></tr>
+        <tr><td><code>clk</code></td><td>in</td><td>数字 NCO 的参考时钟；FINE 模式不用</td></tr>
+        <tr><td><code>rst_n</code> / <code>enable</code></td><td>in</td><td>时钟发生器自身复位与开关。enable=0 时 <code>clk_out=0</code></td></tr>
+        <tr><td><code>freq_hz</code></td><td>in [31:0]</td><td>目标频率。VIP 默认 500_000_000；1 GHz 配 1_000_000_000</td></tr>
+        <tr><td><code>duty_pct</code></td><td>in [6:0]</td><td>0–100。50 表示 50%</td></tr>
+        <tr><td><code>jitter_pct</code></td><td>in [6:0]</td><td>0–100。10 表示 ±10%</td></tr>
+        <tr><td><code>jitter_mode</code></td><td>in [1:0]</td><td>0 / 1 / 2</td></tr>
+        <tr><td><code>clk_out</code></td><td>out</td><td>送给 DUT / AXI VIP 的时钟</td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="vip">7. 嵌进 AXI VIP TB</h2>
+    <p>后仿风险 case 26–33 在 <code>test_body</code> 里调用 <code>clk_gen_if.apply</code> / <code>gate_off</code>，不单靠 plusarg。映射见 <a href="24_gls_timing_risk.html">24 后仿时序风险</a>。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 250" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="VIP 时钟连接">
+        <rect width="1040" height="250" fill="#fffcf6"/>
+        <rect x="20" y="40" width="220" height="90" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="130" y="72" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">plusarg / test</text>
+        <text x="130" y="96" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">clk_gen_if</text>
+        <rect x="300" y="28" width="280" height="114" rx="10" fill="#f8e6dc" stroke="#b5471a" stroke-width="1.6"/>
+        <text x="440" y="64" text-anchor="middle" font-size="15" font-weight="700" font-family="Segoe UI, sans-serif">u_clk_gen</text>
+        <text x="440" y="88" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Consolas, monospace">FINE_EDGE=1</text>
+        <text x="440" y="110" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">独立 rst：clk_gen_rst_n</text>
+        <rect x="660" y="20" width="360" height="200" rx="10" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="840" y="52" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">tb_top.clk</text>
+        <text x="840" y="80" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">llc_top · AXI VIP · APB</text>
+        <text x="840" y="104" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">llc_rst_if 仍等 20 拍再放 DUT rst_n</text>
+        <text x="840" y="140" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">config_db "clk_gen_vif"</text>
+        <text x="840" y="164" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">test 里可改 jitter_mode / pct</text>
+        <text x="840" y="196" text-anchor="middle" font-size="11" fill="#8a8173" font-family="Segoe UI, sans-serif">时钟发生器复位 ≠ DUT 复位</text>
+        <path d="M240 85 H292" stroke="#1c1915" stroke-width="1.5"/>
+        <path d="M580 85 H652" stroke="#1c1915" stroke-width="1.5"/>
+      </svg>
+      <p class="cap">DUT 复位仍是 <code>repeat (20) @(posedge clk)</code>。时钟模块自己先放复位，否则没有边沿，DUT 复位永远等不到。</p>
+    </div>
+    <p>默认 <code>freq_hz=500_000_000</code>，FINE 算出 T=2.000 ns、高 1.000 ns，和旧 TB 的 <code>#1ns</code> 翻转一致，24 个功能 case 不用改。</p>
+    <pre><code>clk_gen_frac #(.ACC_W(32), .REF_FREQ(32'd4_000_000_000), .FINE_EDGE(1)) u_clk_gen (
+    .clk(1'b0), .rst_n(clk_gen_rst_n), .enable(clk_cfg.enable),
+    .freq_hz(clk_cfg.freq_hz), .duty_pct(clk_cfg.duty_pct),
+    .jitter_pct(clk_cfg.jitter_pct), .jitter_mode(clk_cfg.jitter_mode),
+    .clk_out(clk)
+);</code></pre>
+
+    <h2 id="cfg">8. 三星 4 nm · 1 GHz IP 时钟怎么配</h2>
+    <p>VIP 里 <code>REF_FREQ</code> 只是 Q 格式分母，不必在仿真里真跑 4 GHz。下面四组都针对 <strong>输出 1 GHz</strong>。</p>
+    <table>
+      <thead><tr><th>场景</th><th>freq_hz</th><th>duty</th><th>mode</th><th>pct</th><th>FINE 实际边沿</th></tr></thead>
+      <tbody>
+        <tr><td>① 功能（先跑这个）</td><td>1_000_000_000</td><td>50</td><td>0</td><td>0</td><td>1.000 ns，高低各 500 ps</td></tr>
+        <tr><td>② 窄脉冲</td><td>同左</td><td>25</td><td>0</td><td>0</td><td>高 250 ps / 低 750 ps</td></tr>
+        <tr><td>③ 周期抖动容限</td><td>同左</td><td>50</td><td>1</td><td>10</td><td>T ∈ 约 0.90–1.10 ns，占空比仍 50%</td></tr>
+        <tr><td>④ 占空比抖动</td><td>同左</td><td>50</td><td>2</td><td>20</td><td>T=1.000 ns，高电平 ∈ 约 400–600 ps</td></tr>
+      </tbody>
+    </table>
+    <pre><code># ① 1 GHz 干净时钟
+make TEST=llc_test_02_wr_rd_miss_hit CLK_FREQ_HZ=1000000000
+
+# ③ ±10% 周期抖动
+make TEST=llc_test_02_wr_rd_miss_hit CLK_FREQ_HZ=1000000000 \
+     CLK_JITTER_MODE=1 CLK_JITTER_PCT=10
+
+# ④ ±20% 占空比抖动
+make TEST=llc_test_02_wr_rd_miss_hit CLK_FREQ_HZ=1000000000 \
+     CLK_JITTER_MODE=2 CLK_JITTER_PCT=20</code></pre>
+    <p>test 运行中改抖动（在周期边界生效）：</p>
+    <pre><code>virtual clk_gen_if cg;
+void'(uvm_config_db#(virtual clk_gen_if)::get(this, "", "clk_gen_vif", cg));
+cg.set_1ghz_4nm(.jp(7'd10), .jm(2'd1));</code></pre>
+    <div class="note">数字 NCO（<code>FINE_EDGE=0</code>）在 4 GHz/1 GHz 下 1% 抖动<strong>几乎看不出</strong>：边沿仍在 250 ps 格子上，±1% 的 <code>inc</code> 还不够让回绕从 4 拍变成 3 拍。要做 ps 级容限，必须用 FINE 模式。相位噪声 / RMS 几百 fs 仍然超出本模块，那是 Verilog-AMS PLL 模型的事。</div>
+
+    <h2 id="w0">9. 波形 ①② · 无抖动</h2>
+    <p>时间轴 5 ns（5 个 1 GHz 周期）。橙色为 <code>clk_out</code>。数值由 RTL 同一公式算出：<code>T = 2³² / 0x4000_0000 × 250 ps = 1000 ps</code>。</p>
+
+    <h3>① 1 GHz，duty=50，mode=0</h3>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 210" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="1GHz 50% 无抖动">
+        <rect width="1040" height="210" fill="#fffcf6"/>
+        <text x="16" y="28" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">clk_out · 1.000 ns × 50%</text>
+        <text x="16" y="92" font-size="11" fill="#8a8173" font-family="Consolas, monospace">clk</text>
+        <path d="M 70.0 110.0 V 70.0 H 162.0 V 110.0 H 254.0 V 70.0 H 346.0 V 110.0 H 438.0 V 70.0 H 530.0 V 110.0 H 622.0 V 70.0 H 714.0 V 110.0 H 806.0 V 70.0 H 898.0 V 110.0 H 990.0" fill="none" stroke="#b5471a" stroke-width="2"/>
+        <line x1="70" y1="128" x2="990" y2="128" stroke="#ddd4c4"/>
+        <text x="70" y="146" font-size="11" fill="#8a8173" font-family="Consolas, monospace">0</text>
+        <text x="246" y="146" font-size="11" fill="#8a8173" font-family="Consolas, monospace">1 ns</text>
+        <text x="430" y="146" font-size="11" fill="#8a8173" font-family="Consolas, monospace">2 ns</text>
+        <text x="614" y="146" font-size="11" fill="#8a8173" font-family="Consolas, monospace">3 ns</text>
+        <text x="798" y="146" font-size="11" fill="#8a8173" font-family="Consolas, monospace">4 ns</text>
+        <text x="970" y="146" font-size="11" fill="#8a8173" font-family="Consolas, monospace">5 ns</text>
+        <path d="M70 158 H254" stroke="#1f4d3a" stroke-width="1.2"/>
+        <text x="162" y="176" text-anchor="middle" font-size="11" fill="#1f4d3a" font-family="Consolas, monospace">T=1000 ps</text>
+        <text x="116" y="52" font-size="11" fill="#b5471a" font-family="Consolas, monospace">500 ps</text>
+        <text x="190" y="126" font-size="11" fill="#5c564c" font-family="Consolas, monospace">500 ps</text>
+        <text x="16" y="200" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">每个周期完全相同。phase_inc=0x40000000，duty_thr=0x80000000。</text>
+      </svg>
+      <p class="cap">配置：<code>freq_hz=1_000_000_000, duty_pct=50, jitter_mode=0</code>。</p>
+    </div>
+
+    <h3>② 1 GHz，duty=25，mode=0</h3>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 190" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="1GHz 25% 占空比">
+        <rect width="1040" height="190" fill="#fffcf6"/>
+        <text x="16" y="28" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">clk_out · 高电平 250 ps（25%）</text>
+        <path d="M 70.0 110.0 V 70.0 H 116.0 V 110.0 H 254.0 V 70.0 H 300.0 V 110.0 H 438.0 V 70.0 H 484.0 V 110.0 H 622.0 V 70.0 H 668.0 V 110.0 H 806.0 V 70.0 H 852.0 V 110.0 H 990.0" fill="none" stroke="#b5471a" stroke-width="2"/>
+        <line x1="70" y1="128" x2="990" y2="128" stroke="#ddd4c4"/>
+        <text x="70" y="146" font-size="11" fill="#8a8173" font-family="Consolas, monospace">0</text>
+        <text x="246" y="146" font-size="11" fill="#8a8173" font-family="Consolas, monospace">1 ns</text>
+        <text x="430" y="146" font-size="11" fill="#8a8173" font-family="Consolas, monospace">2 ns</text>
+        <text x="614" y="146" font-size="11" fill="#8a8173" font-family="Consolas, monospace">3 ns</text>
+        <text x="970" y="146" font-size="11" fill="#8a8173" font-family="Consolas, monospace">5 ns</text>
+        <text x="78" y="52" font-size="11" fill="#b5471a" font-family="Consolas, monospace">250</text>
+        <text x="160" y="126" font-size="11" fill="#5c564c" font-family="Consolas, monospace">750 ps</text>
+        <text x="16" y="176" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">周期仍 1000 ps。duty_thr = 25×2³²/100 = 0x40000000。</text>
+      </svg>
+      <p class="cap">只改 <code>duty_pct=25</code>。高电平变窄，周期不变。</p>
+    </div>
+
+    <h2 id="w1">10. 波形 ③ · 周期抖动 mode=1，pct=10</h2>
+    <p>种子 <code>DEAD_BEEF</code>，每个场景复位后从同一 LFSR 起步。下面是 <code>make clk_tb</code> 在 <code>1ps</code> 精度下的实测（高低各自四舍五入到 1 ps，所以 1021.08 ps 的 50% 会变成 511+511=1022 ps）：</p>
+    <table>
+      <thead><tr><th>n</th><th>周期 T (ps)</th><th>ΔT 相对 1000</th><th>高电平（≈50%）</th></tr></thead>
+      <tbody>
+        <tr><td>0</td><td>1022</td><td>+22</td><td>511</td></tr>
+        <tr><td>1</td><td>944</td><td>−56</td><td>472</td></tr>
+        <tr><td>2</td><td>982</td><td>−18</td><td>491</td></tr>
+        <tr><td>3</td><td>1070</td><td>+70</td><td>535</td></tr>
+        <tr><td>4</td><td>1032</td><td>+32</td><td>516</td></tr>
+      </tbody>
+    </table>
+    <p>Q32 公式给出 1021.08 / 944.55 / 982.88 / 1069.71 / 1031.27 ps，和上表只差 1 ps 量化。理论范围 ±10% → 900–1100 ps。横轴约 5.05 ns（五段相加），格子不再是整齐的 1 ns。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 250" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="10% 周期抖动波形">
+        <rect width="1040" height="250" fill="#fffcf6"/>
+        <text x="16" y="24" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">clk_out · mode=1 jitter_pct=10 · 周期长短不一，高低仍各一半</text>
+        <path d="M 70.0 100.0 V 60.0 H 163.0 V 100.0 H 256.0 V 60.0 H 342.1 V 100.0 H 428.1 V 60.0 H 517.7 V 100.0 H 607.2 V 60.0 H 704.7 V 100.0 H 802.1 V 60.0 H 896.1 V 100.0 H 990.0" fill="none" stroke="#b5471a" stroke-width="2"/>
+        <line x1="70" y1="118" x2="990" y2="118" stroke="#ddd4c4"/>
+        <!-- period braces -->
+        <path d="M70 132 H256" stroke="#1f4d3a"/>
+        <path d="M256 132 H428" stroke="#8a6a3a"/>
+        <path d="M428 132 H607" stroke="#1f4d3a"/>
+        <path d="M607 132 H802" stroke="#b5471a"/>
+        <path d="M802 132 H990" stroke="#1f4d3a"/>
+        <text x="163" y="148" text-anchor="middle" font-size="11" fill="#1f4d3a" font-family="Consolas, monospace">1022</text>
+        <text x="342" y="148" text-anchor="middle" font-size="11" fill="#8a6a3a" font-family="Consolas, monospace">944</text>
+        <text x="518" y="148" text-anchor="middle" font-size="11" fill="#1f4d3a" font-family="Consolas, monospace">982</text>
+        <text x="704" y="148" text-anchor="middle" font-size="11" fill="#b5471a" font-family="Consolas, monospace">1070</text>
+        <text x="896" y="148" text-anchor="middle" font-size="11" fill="#1f4d3a" font-family="Consolas, monospace">1032</text>
+        <text x="163" y="168" text-anchor="middle" font-size="10" fill="#5c564c" font-family="Consolas, monospace">+22 ps</text>
+        <text x="342" y="168" text-anchor="middle" font-size="10" fill="#8a6a3a" font-family="Consolas, monospace">−56 ps</text>
+        <text x="518" y="168" text-anchor="middle" font-size="10" fill="#5c564c" font-family="Consolas, monospace">−18 ps</text>
+        <text x="704" y="168" text-anchor="middle" font-size="10" fill="#b5471a" font-family="Consolas, monospace">+70 ps</text>
+        <text x="896" y="168" text-anchor="middle" font-size="10" fill="#5c564c" font-family="Consolas, monospace">+32 ps</text>
+        <text x="16" y="196" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">第 2 拍最短（944 ps），第 4 拍最长（1070 ps）。虚线是无抖动时的 1 ns 格子。</text>
+        <line x1="254" y1="55" x2="254" y2="118" stroke="#cbb892" stroke-dasharray="3 3"/>
+        <line x1="438" y1="55" x2="438" y2="118" stroke="#cbb892" stroke-dasharray="3 3"/>
+        <line x1="622" y1="55" x2="622" y2="118" stroke="#cbb892" stroke-dasharray="3 3"/>
+        <line x1="806" y1="55" x2="806" y2="118" stroke="#cbb892" stroke-dasharray="3 3"/>
+        <text x="16" y="230" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">占空比锁在 50%：高电平随 T 一起缩放，不是单独抖。</text>
+      </svg>
+      <p class="cap">虚线 = 无抖动时的 1 ns 边界。实波相对虚线左右错开，就是周期抖动。</p>
+    </div>
+    <p>同条件 <code>jitter_pct=1</code> 时，前几拍 ΔT 约 −9.3、−8.6、−7.4、−4.8、+0.3 ps（LFSR 这段偏负，短窗口不会铺满 ±10 ps）。要做 1% 容限扫描，多跑几个 seed 或加长时间。</p>
+
+    <h2 id="w2">11. 波形 ④ · 占空比抖动 mode=2，pct=20</h2>
+    <p>周期锁死 1000 ps。高电平 = 500 ps ± 20% 的随机偏移。<code>make clk_tb</code> 同一 LFSR 前 5 拍：</p>
+    <table>
+      <thead><tr><th>n</th><th>T (ps)</th><th>高电平</th><th>占空比</th><th>Δhigh</th></tr></thead>
+      <tbody>
+        <tr><td>0</td><td>1000</td><td>481</td><td>48.1%</td><td>−19</td></tr>
+        <tr><td>1</td><td>1000</td><td>498</td><td>49.8%</td><td>−2</td></tr>
+        <tr><td>2</td><td>1000</td><td>471</td><td>47.1%</td><td>−29</td></tr>
+        <tr><td>3</td><td>1000</td><td>516</td><td>51.6%</td><td>+16</td></tr>
+        <tr><td>4</td><td>1000</td><td>511</td><td>51.1%</td><td>+11</td></tr>
+      </tbody>
+    </table>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 230" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="20% 占空比抖动波形">
+        <rect width="1040" height="230" fill="#fffcf6"/>
+        <text x="16" y="24" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">clk_out · mode=2 jitter_pct=20 · 上升沿仍在 1 ns 格子上，下降沿左右晃</text>
+        <path d="M 70.0 100.0 V 60.0 H 158.4 V 100.0 H 254.0 V 60.0 H 345.6 V 100.0 H 438.0 V 60.0 H 524.7 V 100.0 H 622.0 V 60.0 H 716.9 V 100.0 H 806.0 V 60.0 H 899.9 V 100.0 H 990.0" fill="none" stroke="#b5471a" stroke-width="2"/>
+        <line x1="70" y1="118" x2="990" y2="118" stroke="#ddd4c4"/>
+        <text x="70" y="136" font-size="11" fill="#8a8173" font-family="Consolas, monospace">0</text>
+        <text x="246" y="136" font-size="11" fill="#8a8173" font-family="Consolas, monospace">1 ns</text>
+        <text x="430" y="136" font-size="11" fill="#8a8173" font-family="Consolas, monospace">2 ns</text>
+        <text x="614" y="136" font-size="11" fill="#8a8173" font-family="Consolas, monospace">3 ns</text>
+        <text x="798" y="136" font-size="11" fill="#8a8173" font-family="Consolas, monospace">4 ns</text>
+        <text x="970" y="136" font-size="11" fill="#8a8173" font-family="Consolas, monospace">5 ns</text>
+        <!-- 50% reference ticks on falling -->
+        <line x1="162" y1="55" x2="162" y2="118" stroke="#cbb892" stroke-dasharray="3 3"/>
+        <line x1="346" y1="55" x2="346" y2="118" stroke="#cbb892" stroke-dasharray="3 3"/>
+        <line x1="530" y1="55" x2="530" y2="118" stroke="#cbb892" stroke-dasharray="3 3"/>
+        <line x1="714" y1="55" x2="714" y2="118" stroke="#cbb892" stroke-dasharray="3 3"/>
+        <line x1="898" y1="55" x2="898" y2="118" stroke="#cbb892" stroke-dasharray="3 3"/>
+        <text x="158" y="52" text-anchor="middle" font-size="10" fill="#b5471a" font-family="Consolas, monospace">481</text>
+        <text x="346" y="52" text-anchor="middle" font-size="10" fill="#5c564c" font-family="Consolas, monospace">498</text>
+        <text x="525" y="52" text-anchor="middle" font-size="10" fill="#b5471a" font-family="Consolas, monospace">471</text>
+        <text x="717" y="52" text-anchor="middle" font-size="10" fill="#1f4d3a" font-family="Consolas, monospace">516</text>
+        <text x="900" y="52" text-anchor="middle" font-size="10" fill="#1f4d3a" font-family="Consolas, monospace">511</text>
+        <text x="16" y="168" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">虚线 = 50% 下降沿（500 ps）。第 3 拍高电平最短（471 ps），第 4 拍最长（516 ps）。</text>
+        <text x="16" y="192" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">后面第 6 拍会到 438 ps（43.8%），第 8 拍 551 ps（55.1%），已经摸到 ±20% 的下沿。</text>
+        <text x="16" y="216" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">上升沿对齐 1 ns 格子 → 周期无抖动。这是和 mode=1 最明显的差别。</text>
+      </svg>
+      <p class="cap">mode=2 用 <code>lfsr ^ 32'hA5A5_A5A5</code> 做占空比随机，避免和周期抖动共用同一序列。</p>
+    </div>
+
+    <h2 id="wfrac">12. 波形 ⑤⑥ · 1.1 GHz 小数分频：FINE vs 数字 NCO</h2>
+    <p><code>freq_hz=1_100_000_000</code> → <code>phase_inc = 0x4666_6666</code>。平均周期 909.09 ps（1/1.1 GHz）。</p>
+
+    <h3>⑤ FINE_EDGE=1：每个周期都是 909.09 ps</h3>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 180" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="1.1GHz FINE 均匀周期">
+        <rect width="1040" height="180" fill="#fffcf6"/>
+        <text x="16" y="24" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">FINE · 5 × 909.09 ps = 4.545 ns，50% → 高 454.5 ps</text>
+        <path d="M 70.0 100.0 V 60.0 H 162.0 V 100.0 H 254.0 V 60.0 H 346.0 V 100.0 H 438.0 V 60.0 H 530.0 V 100.0 H 622.0 V 60.0 H 714.0 V 100.0 H 806.0 V 60.0 H 898.0 V 100.0 H 990.0" fill="none" stroke="#b5471a" stroke-width="2"/>
+        <line x1="70" y1="118" x2="990" y2="118" stroke="#ddd4c4"/>
+        <text x="162" y="138" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">909</text>
+        <text x="346" y="138" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">909</text>
+        <text x="530" y="138" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">909</text>
+        <text x="714" y="138" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">909</text>
+        <text x="898" y="138" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">909</text>
+        <text x="16" y="164" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">公式值 909.09 ps。VCS 1 ps 精度下高低各 455 ps，测得周期 910 ps（差 1 ps）。</text>
+      </svg>
+      <p class="cap">这是 VIP 打 1.1 GHz IP 时该看到的时钟。</p>
+    </div>
+
+    <h3>⑥ FINE_EDGE=0：边沿锁在 4 GHz 参考上，3/4 拍交替</h3>
+    <p>参考 250 ps。1.1 GHz 需要平均 3.636 拍。相位回绕序列（从 acc=0 起）周期长度为 <strong>4, 4, 3, 4, 4, 3, …</strong> 拍，即 1000 / 1000 / 750 / 1000 / 1000 ps。下面 19 拍参考（4.75 ns），<code>clk_out</code> 比特为 <code>1100 1100 110 1100 1100</code>。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 260" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="数字 NCO 1.1GHz 量化抖动">
+        <rect width="1040" height="260" fill="#fffcf6"/>
+        <text x="16" y="22" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">ref_clk 4 GHz（250 ps）· 19 拍</text>
+        <path d="M70.0 70.0 V 50.0 H 94.2 V 70.0 H 118.4 V 50.0 H 142.6 V 70.0 H 166.8 V 50.0 H 191.1 V 70.0 H 215.3 V 50.0 H 239.5 V 70.0 H 263.7 V 50.0 H 287.9 V 70.0 H 312.1 V 50.0 H 336.3 V 70.0 H 360.5 V 50.0 H 384.7 V 70.0 H 408.9 V 50.0 H 433.2 V 70.0 H 457.4 V 50.0 H 481.6 V 70.0 H 505.8 V 50.0 H 530.0 V 70.0 H 554.2 V 50.0 H 578.4 V 70.0 H 602.6 V 50.0 H 626.8 V 70.0 H 651.1 V 50.0 H 675.3 V 70.0 H 699.5 V 50.0 H 723.7 V 70.0 H 747.9 V 50.0 H 772.1 V 70.0 H 796.3 V 50.0 H 820.5 V 70.0 H 844.7 V 50.0 H 868.9 V 70.0 H 893.2 V 50.0 H 917.4 V 70.0 H 941.6 V 50.0 H 965.8 V 70.0 H 990.0" fill="none" stroke="#8a8173" stroke-width="1.2"/>
+        <text x="16" y="112" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">clk_out 数字 NCO</text>
+        <path d="M70.0 160.0 V 120.0 H 166.8 V 160.0 H 263.7 V 120.0 H 360.5 V 160.0 H 457.4 V 120.0 H 554.2 V 160.0 H 602.6 V 120.0 H 699.5 V 160.0 H 796.3 V 120.0 H 893.2 V 160.0 H 990.0" fill="none" stroke="#b5471a" stroke-width="2"/>
+        <line x1="70" y1="178" x2="990" y2="178" stroke="#ddd4c4"/>
+        <path d="M70 192 H263.7" stroke="#1f4d3a"/>
+        <path d="M263.7 192 H457.4" stroke="#1f4d3a"/>
+        <path d="M457.4 192 H602.6" stroke="#b5471a"/>
+        <path d="M602.6 192 H796.3" stroke="#1f4d3a"/>
+        <path d="M796.3 192 H990" stroke="#1f4d3a"/>
+        <text x="167" y="208" text-anchor="middle" font-size="11" fill="#1f4d3a" font-family="Consolas, monospace">4拍 1000ps</text>
+        <text x="360" y="208" text-anchor="middle" font-size="11" fill="#1f4d3a" font-family="Consolas, monospace">4拍 1000ps</text>
+        <text x="530" y="208" text-anchor="middle" font-size="11" fill="#b5471a" font-family="Consolas, monospace">3拍 750ps</text>
+        <text x="699" y="208" text-anchor="middle" font-size="11" fill="#1f4d3a" font-family="Consolas, monospace">4拍 1000ps</text>
+        <text x="893" y="208" text-anchor="middle" font-size="11" fill="#1f4d3a" font-family="Consolas, monospace">4拍 1000ps</text>
+        <text x="16" y="240" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">平均频率仍是 1.1 GHz，但周期到周期有 250 ps 台阶（约 27% pk-pk）。3 拍那一段占空比变成 2/3 ≈ 67%。</text>
+      </svg>
+      <p class="cap">这就是文档里说的 ΔΣ 量化抖动。SerDes / 对抖动敏感的 IP 不要用数字 NCO 当激励时钟。</p>
+    </div>
+
+    <h3>对照：数字 NCO 在整数 1 GHz 时是干净的</h3>
+    <p>4 GHz / 1 GHz 正好 4 拍，<code>acc</code> 序列为 <code>0 → 0x4000_0000 → 0x8000_0000 → 0xC000_0000 → 0</code>。比较 <code>acc &lt; 0x8000_0000</code> 得到 <code>1 1 0 0</code>，高 500 ps、低 500 ps，与 FINE 一致。整数比才会这么干净。</p>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="数字 NCO 1GHz 整数分频">
+        <rect width="1040" height="200" fill="#fffcf6"/>
+        <text x="16" y="22" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">ref 4 GHz · 8 拍 = 2 ns · 两个 1 GHz 周期</text>
+        <path d="M70 70 V50 H127.5 V70 H185 V50 H242.5 V70 H300 V50 H357.5 V70 H415 V50 H472.5 V70 H530 V50 H587.5 V70 H645 V50 H702.5 V70 H760 V50 H817.5 V70 H875 V50 H932.5 V70 H990" fill="none" stroke="#8a8173" stroke-width="1.2"/>
+        <text x="16" y="112" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">clk_out = 1100 1100</text>
+        <path d="M70 160 V120 H300 V160 H530 V120 H760 V160 H990" fill="none" stroke="#b5471a" stroke-width="2"/>
+        <text x="185" y="112" font-size="11" fill="#b5471a" font-family="Consolas, monospace">500 ps</text>
+        <text x="400" y="176" font-size="11" fill="#5c564c" font-family="Consolas, monospace">500 ps</text>
+        <text x="16" y="192" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">acc: 00000000 · 40000000 · 80000000 · C0000000 · 循环</text>
+      </svg>
+    </div>
+
+    <h2 id="run">13. 怎么跑、注意什么</h2>
+    <h3>只测时钟（不需要 VIP 许可证）</h3>
+    <pre><code>cd tb_axi_vip
+make clk_tb</code></pre>
+    <p>会编 <code>common/tb_clk_gen_frac.sv</code>，顺序打 ①50% ②25% ③10% 周期抖动 ④20% 占空比抖动 ⑤1.1 GHz，并打 VCD。本机 VCS V-2023.12-SP1 已跑通：1 GHz/50% 为精确 1000/500 ps；抖动表见第 8、9 节。</p>
+    <h3>跟 LLC 功能 case 一起</h3>
+    <pre><code>make TEST=llc_test_01_csr_info sim                          # 500 MHz 默认
+make TEST=llc_test_01_csr_info CLK_FREQ_HZ=1000000000 sim   # 1 GHz
+make TEST=llc_test_01_csr_info FSDB=1 \
+     CLK_FREQ_HZ=1000000000 CLK_JITTER_MODE=1 CLK_JITTER_PCT=10</code></pre>
+    <table>
+      <thead><tr><th>Make 变量</th><th>plusarg</th><th>默认</th></tr></thead>
+      <tbody>
+        <tr><td><code>CLK_FREQ_HZ</code></td><td><code>+CLK_FREQ_HZ</code></td><td>500000000</td></tr>
+        <tr><td><code>CLK_DUTY_PCT</code></td><td><code>+CLK_DUTY_PCT</code></td><td>50</td></tr>
+        <tr><td><code>CLK_JITTER_PCT</code></td><td><code>+CLK_JITTER_PCT</code></td><td>0</td></tr>
+        <tr><td><code>CLK_JITTER_MODE</code></td><td><code>+CLK_JITTER_MODE</code></td><td>0</td></tr>
+      </tbody>
+    </table>
+    <h3>使用约束</h3>
+    <ul>
+      <li>功能回归先 <code>mode=0</code>。抖动是时序容限实验，不是默认激励。</li>
+      <li>不要在输出周期中间改 <code>jitter_mode</code> / <code>freq_hz</code>。FINE 在下一拍起点才采样；中途改可能切在高电平里。</li>
+      <li><code>FINE_EDGE=1</code> 用了 <code>real</code> 和 <code>#delay</code>，只进 TB，不要进 DC 文件列表。</li>
+      <li>数字 NCO 的 <code>freq_hz</code> 动态变化会综合出 64 位除法器。芯片里频率应是常量或打拍后的慢控。</li>
+      <li>4 nm 真实 PLL 的 RMS jitter 大约 100–300 fs。本模块的 1% 是 10 ps 量级，用来压 IP 数字路径的建立/保持，不是相位噪声模型。</li>
+    </ul>
+    <div class="ok">建议顺序：先 ① 1 GHz 无抖动过功能 → 再 ③/④ 从小 pct 往上扫，直到 case 开始 FAIL 或超时，得到这条 LLC 的抖动容限，而不是一上来就 ±10%。</div>
+
+    <div class="pager" id="pager"></div>
+  </main>
+</div>
+<script src="assets/nav.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/contrib/auto-render.min.js"></script>
+<script>
+  if (window.renderMathInElement) {
+    renderMathInElement(document.body, {
+      delimiters: [
+        { left: "\\[", right: "\\]", display: true },
+        { left: "\\(", right: "\\)", display: false }
+      ],
+      ignoredTags: ["script", "noscript", "style", "textarea", "pre", "code"],
+      throwOnError: false
+    });
+  }
+</script>
+</body>
+</html>

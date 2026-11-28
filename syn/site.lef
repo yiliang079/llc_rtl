@@ -1,0 +1,12 @@
+# 7T SVT core site. Stdcell LEF references SITE core7T but does not define it.
+VERSION 5.8 ;
+BUSBITCHARS "[]" ;
+DIVIDERCHAR "/" ;
+
+SITE core7T
+  CLASS CORE ;
+  SIZE 0.140 BY 0.700 ;
+  SYMMETRY Y ;
+END core7T
+
+END LIBRARY

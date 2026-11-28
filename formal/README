@@ -1,0 +1,18 @@
+JasperGold FPV for LLC.
+
+License (this machine):
+
+  source ~/.bashrc
+  source /home/ray/ic/setup_jasper.sh   # CDS_LIC_FILE=5280@127.0.0.1
+
+Then:
+
+  cd formal
+  make prove        # FPV01–07
+  make prove-top    # FPV08, SRAM stopat
+  make gui UNIT=arb
+
+Makefile also sources setup_jasper.sh itself (non-interactive bashrc
+returns early). WSL needs set_proofgrid_bridge off (already in TCL).
+
+Plan, circuits, waveforms: docs/23_formal.html

@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>07 验证计划 · LLC RTL</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">LLC RTL</div>
+    <h1>Last Level Cache</h1>
+    <div class="tag">AXI5 · PIPT · Sectored</div>
+    <nav id="nav"></nav>
+  </aside>
+  <main>
+    <div class="crumb">文档 / 验证</div>
+    <h1 class="page">07 验证计划</h1>
+    <p class="lead">功能检查以 <code>tb_axi_vip/</code> 的 UVM + 新思 VC VIP AXI（<code>svt_axi</code>）为准：HTML 里每一个验证点对应一个 <code>+UVM_TESTNAME</code>。<code>tb/tb_llc.sv</code> 只做无 VIP 冒烟。VIP 源码不在本仓库，需 <code>DESIGNWARE_HOME</code>。</p>
+
+    <div class="jump">
+      <a href="#arch">框图</a>
+      <a href="#scb">Scoreboard</a>
+      <a href="#seq">Sequence</a>
+      <a href="#t01">01–09 定向</a>
+      <a href="#t10">10–20 补充</a>
+      <a href="#t21">21–24 SVA</a>
+      <a href="#t25">25 性能</a>
+      <a href="#run">如何跑</a>
+      <a href="#gate">后仿真</a>
+      <a href="24_gls_timing_risk.html">后仿风险 26–33</a>
+      <a href="22_gate_io_delay.html">IO delay 抽取</a>
+      <a href="23_formal.html">Formal / Jasper</a>
+    </div>
+
+    <h2 id="arch">1. 验证框图</h2>
+    <p>两套 AXI：前端 VIP <strong>Master</strong> 扮演核/互连，打 DUT slave；后端 DUT master 打 VIP <strong>Slave</strong>（内建存储当 DDR）。CSR 走自写 APB，不走 AXI VIP。Monitor 把完整事务送到 scoreboard；SVA <code>bind</code> 在 DUT 内部。VIP 与 DUT 之间有按 bit 的 <code>llc_dut_io_delay</code>（从 TT SDF 抽端口→第一级 D），后仿加载 SDF，见 <a href="#gate">§8</a> 和 <a href="22_gate_io_delay.html">22</a>。</p>
+
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="UVM AXI VIP 验证框图">
+        <rect x="0" y="0" width="1040" height="430" fill="#fffcf6"/>
+        <text x="20" y="28" fill="#5c564c" font-size="13" font-family="Segoe UI, sans-serif">tb_top · clk / rst_n</text>
+
+        <rect x="20" y="48" width="200" height="86" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="120" y="78" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">VIP Master[0]</text>
+        <text x="120" y="100" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">svt_axi · AXI5 ATOP</text>
+        <text x="120" y="118" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">llc_vip_master_seq</text>
+
+        <rect x="20" y="154" width="200" height="70" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="120" y="184" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">APB Agent</text>
+        <text x="120" y="206" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">llc_apb_rw_seq</text>
+
+        <rect x="20" y="244" width="200" height="70" rx="8" fill="#f3eee4" stroke="#ddd4c4"/>
+        <text x="120" y="274" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">Master Monitor</text>
+        <text x="120" y="294" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">item_observed_port</text>
+
+        <rect x="820" y="48" width="200" height="86" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="920" y="78" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">VIP Slave[0]</text>
+        <text x="920" y="100" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">DDR 存储模型</text>
+        <text x="920" y="118" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">slave_memory_sequence</text>
+
+        <rect x="820" y="244" width="200" height="70" rx="8" fill="#f3eee4" stroke="#ddd4c4"/>
+        <text x="920" y="274" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">Slave Monitor</text>
+        <text x="920" y="294" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">fill / WB 事务</text>
+
+        <rect x="360" y="70" width="320" height="200" rx="10" fill="#f8e6dc" stroke="#b5471a" stroke-width="1.6"/>
+        <text x="520" y="104" text-anchor="middle" font-size="16" font-weight="700" font-family="Segoe UI, sans-serif">DUT llc_top</text>
+        <text x="520" y="128" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">AXI5 slave  ←核侧</text>
+        <text x="520" y="148" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">AXI5 master →DDR</text>
+        <text x="520" y="168" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">APB CSR  persist / bypass</text>
+        <rect x="410" y="188" width="220" height="60" rx="6" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="520" y="214" text-anchor="middle" font-size="12" font-weight="700" font-family="Segoe UI, sans-serif">SVA bind</text>
+        <text x="520" y="232" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">llc_sva.sv · VP21–24</text>
+
+        <path d="M220 90 H350" stroke="#1c1915" stroke-width="1.6" marker-end="url(#m)"/>
+        <path d="M690 90 H820" stroke="#1c1915" stroke-width="1.6" marker-end="url(#m)"/>
+        <path d="M350 112 H220" stroke="#8a8173" stroke-width="1.2" marker-end="url(#m2)"/>
+        <path d="M820 112 H690" stroke="#8a8173" stroke-width="1.2" marker-end="url(#m2)"/>
+        <path d="M220 186 H360" stroke="#6a5a3a" stroke-width="1.4" marker-end="url(#m)"/>
+        <text x="286" y="78" font-size="11" fill="#5c564c" font-family="Consolas, monospace">AW/AR/W</text>
+        <text x="740" y="78" font-size="11" fill="#5c564c" font-family="Consolas, monospace">AR/AW fill·WB</text>
+        <text x="268" y="176" font-size="11" fill="#5c564c" font-family="Consolas, monospace">PSEL/PADDR</text>
+
+        <rect x="300" y="340" width="440" height="70" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="520" y="368" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, sans-serif">llc_scoreboard</text>
+        <text x="520" y="390" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">write_mst / write_slv · DDR beat 合法性 · 按 line 记 WB 长度</text>
+
+        <path d="M120 314 V375 H300" stroke="#1f4d3a" stroke-width="1.3" fill="none" marker-end="url(#m3)"/>
+        <path d="M920 314 V375 H740" stroke="#1f4d3a" stroke-width="1.3" fill="none" marker-end="url(#m3)"/>
+
+        <defs>
+          <marker id="m" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#1c1915"/></marker>
+          <marker id="m2" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#8a8173"/></marker>
+          <marker id="m3" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#1f4d3a"/></marker>
+        </defs>
+      </svg>
+      <p class="cap">实线：激励与响应。绿框：scoreboard 只看 monitor 的完整事务，不驱动总线。紫框：SVA 采样 DUT 端口/内部 FSM。</p>
+    </div>
+
+    <h3>UVM 层次（一次 run 的启动序）</h3>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 140" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="UVM 启动顺序">
+        <rect width="1040" height="140" fill="#fffcf6"/>
+        <rect x="12" y="24" width="240" height="72" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="132" y="52" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">1 建 env</text>
+        <text x="132" y="74" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">svt_axi + APB + SCB</text>
+        <rect x="268" y="24" width="240" height="72" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="388" y="52" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">2 fork 三路 seq</text>
+        <text x="388" y="74" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">DDR / master / APB 挂起</text>
+        <rect x="524" y="24" width="240" height="72" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="644" y="52" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">3 test_body()</text>
+        <text x="644" y="74" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">write32 / apb.rd</text>
+        <rect x="780" y="24" width="240" height="72" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="900" y="52" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">4 drop + report</text>
+        <text x="900" y="74" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">SVA 全程并行</text>
+        <text x="12" y="122" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">rst_n 释放后才 fork。master/APB 的 body() 挂起，所以 test 里 start_item 合法。</text>
+      </svg>
+    </div>
+
+    <h2 id="scb">2. Scoreboard 对比方式</h2>
+    <p>有两层检查，不要混在一起：</p>
+    <ol>
+      <li><strong>Test 内 golden</strong>：sequence 发出写，再读回，和立即数 / 算术结果比（功能正确性）。</li>
+      <li><strong>Scoreboard</strong>：VIP monitor 看到的 <em>后端 DDR 事务形状</em> 是否符合几何（fill=128B 或 1 beat；WB=1/4/8 beat），不预测具体数据图案。</li>
+    </ol>
+
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 980 220" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Scoreboard 两路监视">
+        <rect width="980" height="220" fill="#fffcf6"/>
+        <rect x="20" y="24" width="280" height="70" rx="8" fill="#f3eee4" stroke="#ddd4c4"/>
+        <text x="160" y="52" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">前端 Monitor</text>
+        <text x="160" y="72" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">完整 AXI：id / addr / data / resp</text>
+        <rect x="380" y="24" width="580" height="70" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="670" y="52" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">write_mst()</text>
+        <text x="670" y="72" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">只计 r_done[id] / wr_done[id] · 数据由 test golden 比</text>
+        <rect x="20" y="114" width="280" height="70" rx="8" fill="#f3eee4" stroke="#ddd4c4"/>
+        <text x="160" y="142" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">后端 Monitor</text>
+        <text x="160" y="162" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">DUT → DDR 的 AR/AW</text>
+        <rect x="380" y="114" width="580" height="70" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="670" y="142" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">write_slv()</text>
+        <text x="670" y="162" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">读 beats∈{1,4} · 写 beats∈{1,4,8} · 记 wb_beats_line</text>
+      </svg>
+      <p class="cap">非法 burst 立刻 <code>uvm_error(SCB_FILL/SCB_WB)</code>；report_phase 再报一次总数。</p>
+    </div>
+
+    <h3>对比算子（图形）</h3>
+    <div class="cmp">
+      <div class="side">
+        <h4>观察（VIP Slave 事务）</h4>
+        <code>burst_length</code>、<code>addr</code>、<code>xact_type</code>
+      </div>
+      <div class="op">∈ 允许集合？</div>
+      <div class="side">
+        <h4>参考（设计几何）</h4>
+        sector fill = 4×32B；bypass/WT 单拍 = 1；<br>单扇区脏 WB = 4；双扇区脏 = 8
+      </div>
+    </div>
+    <div class="cmp">
+      <div class="side">
+        <h4>观察（VIP Master 读数据）</h4>
+        <code>read32</code> / <code>burst_rw</code> 返回 beat
+      </div>
+      <div class="op">===</div>
+      <div class="side">
+        <h4>参考（test 写入的立即数）</h4>
+        如 <code>32'hA5A5_1234</code>、FP32 <code>0x40000000</code>
+      </div>
+    </div>
+    <div class="cmp">
+      <div class="side">
+        <h4>观察（SVA 采样）</h4>
+        AR 次数、ARLEN、hit_sec、bank <code>state</code>
+      </div>
+      <div class="op">property</div>
+      <div class="side">
+        <h4>参考（不变式）</h4>
+        同 ID 不超发完成；fill LEN=0/3；命中必 valid；FSM∈0..14
+      </div>
+    </div>
+    <p>Test 15/16 还会把 <strong>scoreboard 计数器当探针</strong>：<code>ddr_wr_cnt</code> / <code>ddr_rd_cnt</code> 在一笔 store 前后必须增加，用来证明“DDR 侧看见了”，而不是只看 cache 命中。</p>
+
+    <h2 id="seq">3. Sequence 激励模型</h2>
+    <p>公共工具序在 <code>tb_axi_vip/seq/llc_seq_lib.sv</code>。各 test <strong>不</strong>另写 VIP 事务类，只组合下面这些任务。</p>
+
+    <h3>3.1 挂起式 body（所有 case 共用）</h3>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 110" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="base test 挂起式 sequence">
+        <rect width="1040" height="110" fill="#fffcf6"/>
+        <rect x="12" y="24" width="130" height="48" rx="6" fill="#fff" stroke="#ddd4c4"/>
+        <text x="77" y="52" text-anchor="middle" font-size="12" font-family="Consolas, monospace">raise obj</text>
+        <rect x="156" y="24" width="120" height="48" rx="6" fill="#ececec" stroke="#ccc"/>
+        <text x="216" y="52" text-anchor="middle" font-size="12" font-family="Consolas, monospace">wait rst_n</text>
+        <rect x="290" y="24" width="150" height="48" rx="6" fill="#e8ebf4" stroke="#b8c0d8"/>
+        <text x="365" y="52" text-anchor="middle" font-size="12" font-family="Consolas, monospace">DDR mem seq</text>
+        <rect x="454" y="24" width="150" height="48" rx="6" fill="#f8e6dc" stroke="#d9b09a"/>
+        <text x="529" y="52" text-anchor="middle" font-size="12" font-family="Consolas, monospace">mst.body 挂起</text>
+        <rect x="618" y="24" width="150" height="48" rx="6" fill="#efe8d8" stroke="#cbb892"/>
+        <text x="693" y="52" text-anchor="middle" font-size="12" font-family="Consolas, monospace">apb.body 挂起</text>
+        <rect x="782" y="24" width="120" height="48" rx="6" fill="#fff4c8" stroke="#e0c86a"/>
+        <text x="842" y="52" text-anchor="middle" font-size="12" font-family="Consolas, monospace">test_body</text>
+        <rect x="916" y="24" width="110" height="48" rx="6" fill="#e7f0ea" stroke="#b3c9bb"/>
+        <text x="971" y="52" text-anchor="middle" font-size="12" font-family="Consolas, monospace">drop</text>
+        <text x="12" y="96" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">body() 里 wait (!hanging)，所以 test 里直接 mst.write32 时 sequence 仍处于 started 状态。</text>
+      </svg>
+    </div>
+
+    <h3>3.2 <code>write32</code> / <code>read32</code>（单拍 32b）</h3>
+    <div class="diag">
+      <div class="seq">
+        <span class="st wr">AW LEN=0 SIZE=2 INCR</span><span class="arr">→</span>
+        <span class="st wr">W 256b beat，只 strobe 对应 4B lane</span><span class="arr">→</span>
+        <span class="st">BRESP</span>
+      </div>
+      <div class="seq">
+        <span class="st rd">AR LEN=0 SIZE=2</span><span class="arr">→</span>
+        <span class="st rd">RDATA 解 lane</span><span class="arr">→</span>
+        <span class="st chk">交给 test 比 golden</span>
+      </div>
+      <p class="cap">ATOP：<code>write32(..., atop=6'b100000)</code> 映射 VIP <code>atomic_type=LOAD, op=ADD</code>。FP32：同一 ATOP + <code>AWUSER[3]=1</code>。</p>
+    </div>
+
+    <h3>3.3 <code>burst_rw</code>（INCR / WRAP 全宽）</h3>
+    <div class="diag">
+      <div class="seq">
+        <span class="st wr">AxSIZE=5 · beats=N</span><span class="arr">→</span>
+        <span class="st wr">N×32B 数据</span><span class="arr">→</span>
+        <span class="st rd">同地址读回</span><span class="arr">→</span>
+        <span class="st chk">逐 beat 比 payload</span>
+      </div>
+      <p class="cap">WRAP 只发 AXI 合法长度 2/4/8/16，地址按 wrap 边界对齐。</p>
+    </div>
+
+    <h3>3.4 <code>write_sz</code> / <code>read_sz</code>（窄访问）</h3>
+    <div class="diag">
+      <div class="seq">
+        <span class="st wr">SIZE=0..4 单拍</span><span class="arr">→</span>
+        <span class="st wr">按 addr[4:0] 填 strobe</span><span class="arr">→</span>
+        <span class="st">跨 sector 的 8B 用 SIZE=3 @ …7C</span>
+      </div>
+    </div>
+
+    <h3>3.5 <code>post_read32</code> + <code>collect</code>（多 outstanding）</h3>
+    <div class="diag">
+      <div class="seq">
+        <span class="st rd">AR id=B addr0 · 不 get_response</span><span class="arr">→</span>
+        <span class="st rd">AR id=B addr1</span><span class="arr">→</span>
+        <span class="st rd">AR id=B addr2</span><span class="arr">→</span>
+        <span class="st chk">按发出序 collect，比数据</span>
+      </div>
+      <p class="cap">同 ID：DUT ROB 必须按发序返回。不同 ID：允许乱序，只要求每笔数据对。</p>
+    </div>
+
+    <h3>3.6 APB <code>set_ctrl</code></h3>
+    <div class="diag">
+      <div class="seq">
+        <span class="st apb">WR 0x00</span><span class="arr">→</span>
+        <span class="st">{EN, PERSIST[2:1], BUFMODE[4:3], LIGHTEST_QOS0}</span>
+      </div>
+      <p class="cap">WT=<code>PERSIST=01</code>，IMM=<code>10</code>，Bypass=<code>BUFMODE=01</code>。INFO 只读 <code>0x08</code>。</p>
+    </div>
+
+    <h2 id="t01">4. 定向 case（HTML §1 → test 01–09）</h2>
+    <div class="jump">
+      <a href="#t01">01</a><a href="#t02">02</a><a href="#t03">03</a><a href="#t04">04</a>
+      <a href="#t05">05</a><a href="#t06">06</a><a href="#t07">07</a><a href="#t08">08</a><a href="#t09">09</a>
+    </div>
+
+    <article class="tcase" id="t01">
+      <h3>01 · CSR INFO</h3>
+      <p class="meta">llc_test_01_csr_info</p>
+      <p class="vp"><strong>验证点：</strong>APB 只读 INFO@0x08 反映编译期几何 <code>{SEC_OFF_W, LINE_OFF_W, NUM_WAYS, NUM_BANKS}</code>，证明 CSR 译码和 <code>llc_pkg</code> 一致。</p>
+      <div class="seq">
+        <span class="st apb">APB RD 0x08</span><span class="arr">→</span>
+        <span class="st dut">llc_csr INFO</span><span class="arr">→</span>
+        <span class="st chk">四字段逐项 === localparam</span>
+      </div>
+      <p class="expect"><strong>期望：</strong>默认 4 bank / 16 way / line_off=8 / sec_off=7。无 AXI 流量，scoreboard 计数保持 0。</p>
+    </article>
+
+    <article class="tcase" id="t02">
+      <h3>02 · WR/RD 0x1000 写缺失 fill + 读命中</h3>
+      <p class="meta">llc_test_02_wr_rd_miss_hit</p>
+      <p class="vp"><strong>验证点：</strong>冷地址写触发 <strong>128B sector fill</strong>（不是整行 256B），随后读命中返回写入值。</p>
+      <div class="seq">
+        <span class="st wr">W32 @0x1000 = A5A5_1234</span><span class="arr">→</span>
+        <span class="st ddr">DDR AR 4 beat fill</span><span class="arr">→</span>
+        <span class="st wr">合并 store 进 SRAM</span><span class="arr">→</span>
+        <span class="st rd">R32 @0x1000</span><span class="arr">→</span>
+        <span class="st chk">data + ddr_rd_cnt↑</span>
+      </div>
+      <p class="expect"><strong>期望：</strong>读回 <code>A5A5_1234</code>；scoreboard 看到一次 beats=4 的 DDR 读。第二次读不应再增加 fill（命中）。本 case 只强制“至少发生过 fill”。</p>
+    </article>
+
+    <article class="tcase" id="t03">
+      <h3>03 · sector1 按需填充</h3>
+      <p class="meta">llc_test_03_sector1_fill</p>
+      <p class="vp"><strong>验证点：</strong>同一 256B line 上，访问 <code>0x1080</code>（sector1）只填另一半 128B，不整行替换。</p>
+      <div class="seq">
+        <span class="st wr">W @0x1000 sector0</span><span class="arr">→</span>
+        <span class="st wr">W @0x1080 sector1</span><span class="arr">→</span>
+        <span class="st rd">R @0x1080</span><span class="arr">→</span>
+        <span class="st chk">BEEF_0001</span>
+      </div>
+      <p class="expect"><strong>期望：</strong>sector1 数据正确。两次 miss 应对两次独立 128B fill（scoreboard 两次 4-beat AR，地址分别对齐 0x1000 / 0x1080）。</p>
+    </article>
+
+    <article class="tcase" id="t04">
+      <h3>04 · sector0 仍保持</h3>
+      <p class="meta">llc_test_04_sector0_intact</p>
+      <p class="vp"><strong>验证点：</strong>扇区 valid/dirty 独立。填 sector1 不得破坏已填的 sector0。</p>
+      <div class="seq">
+        <span class="st wr">W s0=A5A5_1234</span><span class="arr">→</span>
+        <span class="st wr">W s1=BEEF_0001</span><span class="arr">→</span>
+        <span class="st rd">R s0 + R s1</span><span class="arr">→</span>
+        <span class="st chk">两值都在</span>
+      </div>
+      <p class="expect"><strong>期望：</strong><code>0x1000</code> 仍为 <code>A5A5_1234</code>。这是 sectored cache 相对“整行 fill”的核心差异。</p>
+    </article>
+
+    <article class="tcase" id="t05">
+      <h3>05 · AXI5 AtomicLoad ADD</h3>
+      <p class="meta">llc_test_05_atomic_add</p>
+      <p class="vp"><strong>验证点：</strong><code>AWATOP=6'b100000</code>（Load-Add）在 cache 内 RMW，再读 = 旧值+1。MSHR 锁行保证原子。</p>
+      <div class="seq">
+        <span class="st wr">W 0xA5A5_1234</span><span class="arr">→</span>
+        <span class="st wr">ATOP ADD +1</span><span class="arr">→</span>
+        <span class="st rd">R32</span><span class="arr">→</span>
+        <span class="st chk">A5A5_1235</span>
+      </div>
+      <p class="expect"><strong>期望：</strong>ALU 走整数通路（<code>AWUSER[3]=0</code>）。响应通道由 VIP 收 B（及 Load 的 R）。</p>
+    </article>
+
+    <article class="tcase" id="t06">
+      <h3>06 · FP32 ADD 1.0+1.0=2.0</h3>
+      <p class="meta">llc_test_06_fp32_add</p>
+      <p class="vp"><strong>验证点：</strong>自定义编码 <code>AWUSER[3]=1,[2:1]=00</code> 走 FP32 FADD，IEEE 1.0+1.0 → <code>0x40000000</code>。</p>
+      <div class="seq">
+        <span class="st wr">W 0x3F800000</span><span class="arr">→</span>
+        <span class="st wr">ATOP ADD + USER=0x08 + 1.0</span><span class="arr">→</span>
+        <span class="st rd">R32</span><span class="arr">→</span>
+        <span class="st chk">0x40000000</span>
+      </div>
+      <p class="expect"><strong>期望：</strong>与整数 ADD 同一 ATOP 类型，分流仅看 USER 位。结果按位精确，不用近似比较。</p>
+    </article>
+
+    <article class="tcase" id="t07">
+      <h3>07 · Bank 交错</h3>
+      <p class="meta">llc_test_07_bank_interleave</p>
+      <p class="vp"><strong>验证点：</strong><code>0x1100</code> 与 <code>0x1200</code> 相差 256B，落在不同 bank，互不干扰。</p>
+      <div class="seq">
+        <span class="st wr">W @0x1100 = 1111…</span><span class="arr">→</span>
+        <span class="st wr">W @0x1200 = 2222…</span><span class="arr">→</span>
+        <span class="st rd">两地址读回</span><span class="arr">→</span>
+        <span class="st chk">各自数据</span>
+      </div>
+      <p class="expect"><strong>期望：</strong>地址位 <code>addr[9:8]</code> 为 bank。交错正确则两 bank 独立 SRAM 不会写串。</p>
+    </article>
+
+    <article class="tcase" id="t08">
+      <h3>08 · 8×32B = 256B burst</h3>
+      <p class="meta">llc_test_08_burst_256b</p>
+      <p class="vp"><strong>验证点：</strong>前端 INCR、<code>AxSIZE=5</code>、<code>LEN=7</code> 覆盖整条 cache line，beat 组装与拆分正确。</p>
+      <div class="seq">
+        <span class="st wr">burst 8 beat 写 0x3000</span><span class="arr">→</span>
+        <span class="st">可能两次 128B fill</span><span class="arr">→</span>
+        <span class="st rd">burst 8 beat 读</span><span class="arr">→</span>
+        <span class="st chk">beat[i] 低 32b = CAFE0000+i</span>
+      </div>
+      <p class="expect"><strong>期望：</strong>跨 sector 的突发由 AXI slave 按 beat 切开，再在 bank 内命中/填充。读回 8 beat 全匹配。</p>
+    </article>
+
+    <article class="tcase" id="t09">
+      <h3>09 · Lightest USER[0]</h3>
+      <p class="meta">llc_test_09_lightest</p>
+      <p class="vp"><strong>验证点：</strong><code>AR/AWUSER[0]=1</code> 走 lightest linefill 通路，<strong>功能数据仍正确</strong>（优先级定量需带队列的 DDR BFM，本 TB 不做）。</p>
+      <div class="seq">
+        <span class="st wr">W32 USER=1 @0x4000</span><span class="arr">→</span>
+        <span class="st ddr">fill QoS 最低</span><span class="arr">→</span>
+        <span class="st rd">R32 USER=1</span><span class="arr">→</span>
+        <span class="st chk">7777_7777</span>
+      </div>
+      <p class="expect"><strong>期望：</strong>通路可走通、无 SLVERR。不在 scoreboard 里断言 QoS 仲裁顺序。</p>
+    </article>
+
+    <h2 id="t10">5. 补充 case（HTML §2 → test 10–20）</h2>
+    <div class="jump">
+      <a href="#t10c">10</a><a href="#t11">11</a><a href="#t12">12</a><a href="#t13">13</a>
+      <a href="#t14">14</a><a href="#t15">15</a><a href="#t16">16</a><a href="#t17">17</a>
+      <a href="#t18">18</a><a href="#t19">19</a><a href="#t20">20</a>
+    </div>
+
+    <article class="tcase" id="t10c">
+      <h3>10 · 随机 INCR / WRAP</h3>
+      <p class="meta">llc_test_10_rand_incr_wrap</p>
+      <p class="vp"><strong>验证点：</strong>前端合法突发：全宽 INCR len=0..15、WRAP 仅 2/4/8/16 且对齐、窄单拍 size=0..4。写后读回。</p>
+      <div class="seq">
+        <span class="st wr">×8 全宽 INCR 随机 beats</span><span class="arr">→</span>
+        <span class="st wr">×4 WRAP size=5</span><span class="arr">→</span>
+        <span class="st wr">×8 窄单拍</span><span class="arr">→</span>
+        <span class="st chk">mask 后 w===r</span>
+      </div>
+      <p class="expect"><strong>期望：</strong>DUT 按 AxSIZE 走地址，WRAP 在边界折回。scoreboard 仍约束 DDR 侧只能是 1/4/8 beat（内部会拆）。</p>
+    </article>
+
+    <article class="tcase" id="t11">
+      <h3>11 · 同 ID 多 outstanding，R 序</h3>
+      <p class="meta">llc_test_11_same_id_r_order</p>
+      <p class="vp"><strong>验证点：</strong>同一 ARID 连续多笔读，完成序 = 发出序（AXI 同 ID 规则 + DUT ROB）。</p>
+      <div class="seq">
+        <span class="st wr">预写 4 个 line</span><span class="arr">→</span>
+        <span class="st rd">post AR id=B ×4 不等待</span><span class="arr">→</span>
+        <span class="st chk">collect 顺序 0,1,2,3 数据</span>
+      </div>
+      <p class="expect"><strong>期望：</strong>第 i 次 collect 得到 <code>B100_0000+i</code>。若 ROB 排错，会在这里失败。SVA VP21 同时看 RLAST 不超发。</p>
+    </article>
+
+    <article class="tcase" id="t12">
+      <h3>12 · 不同 ID 允许乱序</h3>
+      <p class="meta">llc_test_12_diff_id_ooo</p>
+      <p class="vp"><strong>验证点：</strong>ID=1..4 并发读均可完成且数据正确；<strong>不要求</strong>完成序与 ID 序相同。</p>
+      <div class="seq">
+        <span class="st wr">4 ID 各写一 line</span><span class="arr">→</span>
+        <span class="st rd">4 个不同 ID post_read</span><span class="arr">→</span>
+        <span class="st chk">按发出队列 collect（数据按 ID 对）</span>
+      </div>
+      <p class="expect"><strong>期望：</strong>无死锁、无串数据。真正的总线乱序由 VIP/DUT 自然发生，本 case 不断言时间戳。</p>
+    </article>
+
+    <article class="tcase" id="t13">
+      <h3>13 · 替换 + 写回数据</h3>
+      <p class="meta">llc_test_13_replacement_wb</p>
+      <p class="vp"><strong>验证点：</strong>同一 set+bank 写入 <code>NUM_WAYS+1</code> 个不同 tag，迫使 PLRU 换出；最早那条读回仍是写入值（WB 到 VIP 存储后再 refill）。</p>
+      <div class="seq">
+        <span class="st wr">tag 0..N 写 unique</span><span class="arr">→</span>
+        <span class="st ddr">某 victim AW 4 或 8 beat</span><span class="arr">→</span>
+        <span class="st rd">再读 tag0</span><span class="arr">→</span>
+        <span class="st chk">D300_0000 且 ddr_wr_cnt&gt;0</span>
+      </div>
+      <p class="expect"><strong>期望：</strong>地址步进 <code>1&lt;&lt;(8+BANK_W+SET_W)</code>。超时 80ms。若只丢脏数据而不写回，tag0 会读到 DDR 旧值 0。</p>
+    </article>
+
+    <article class="tcase" id="t14">
+      <h3>14 · 128B vs 256B 写回</h3>
+      <p class="meta">llc_test_14_sector_vs_line_wb</p>
+      <p class="vp"><strong>验证点：</strong>仅脏 sector0 时 DDR AW beats=4；两扇区都脏时 beats=8。</p>
+      <div class="seq">
+        <span class="st wr">同 set 只写 offset 0 ×(ways+1)</span><span class="arr">→</span>
+        <span class="st chk">wb_beats_of(line0)∈{0,4}</span><span class="arr">→</span>
+        <span class="st wr">换 set，写 +0 与 +0x80</span><span class="arr">→</span>
+        <span class="st chk">beats∈{0,8}</span>
+      </div>
+      <p class="expect"><strong>期望：</strong>scoreboard 按 <code>addr[47:8]</code> 记最近一次 WB 长度。0 表示该 line 尚未被换出（PLRU 未选中），只要全局 <code>ddr_wr_cnt&gt;0</code> 且出现过的长度合法。</p>
+    </article>
+
+    <article class="tcase" id="t15">
+      <h3>15 · Persist WT / IMM，DDR 必须看到 store</h3>
+      <p class="meta">llc_test_15_persist_wt_imm</p>
+      <p class="vp"><strong>验证点：</strong><code>PERSIST=WT</code> 或 <code>IMM</code> 时，store 在 VIP slave 上产生写事务；IMM 的 BRESP 表示已到达 DDR。</p>
+      <div class="seq">
+        <span class="st apb">CTRL WT</span><span class="arr">→</span>
+        <span class="st wr">W @0x9000</span><span class="arr">→</span>
+        <span class="st chk">ddr_wr_cnt↑</span><span class="arr">→</span>
+        <span class="st apb">CTRL IMM</span><span class="arr">→</span>
+        <span class="st wr">W @0x9100</span><span class="arr">→</span>
+        <span class="st apb">Bypass 读 DDR 镜像</span>
+      </div>
+      <p class="expect"><strong>期望：</strong>两笔 store 都增加 <code>ddr_wr_cnt</code>；bypass 读回 <code>AABB_CCDD</code> / <code>1122_3344</code>。WB 模式不会在本 case 里作为对照（那是 test 16/20）。</p>
+    </article>
+
+    <article class="tcase" id="t16">
+      <h3>16 · Bypass：数据只来自 DDR</h3>
+      <p class="meta">llc_test_16_bypass_ddr_only</p>
+      <p class="vp"><strong>验证点：</strong><code>BUFMODE=Bypass</code> 后读写打到 VIP slave；cache 里未写回的旧值不能被读到。</p>
+      <div class="seq">
+        <span class="st wr">Normal 写 1111（仅 cache）</span><span class="arr">→</span>
+        <span class="st apb">CTRL Bypass</span><span class="arr">→</span>
+        <span class="st wr">写 2222 到 DDR</span><span class="arr">→</span>
+        <span class="st rd">bypass 读</span><span class="arr">→</span>
+        <span class="st chk">2222 且 ddr_rd_cnt↑</span>
+      </div>
+      <p class="expect"><strong>期望：</strong>读到 <code>2222_2222</code> 而不是 cache 的 <code>1111</code>。证明旁路后查找/填充路径关闭。</p>
+    </article>
+
+    <article class="tcase" id="t17">
+      <h3>17 · 跨 sector 未对齐 8B split</h3>
+      <p class="meta">llc_test_17_cross_sector_split</p>
+      <p class="vp"><strong>验证点：</strong><code>llc_cross_split</code>：addr=<code>0x107C</code>、SIZE=3（8B）跨越 <code>0x1080</code>。先用对齐 32b 铺两扇区，再窄读，事务必须完成且对齐窥视正确。</p>
+      <div class="seq">
+        <span class="st wr">W32 @107C / @1080 铺图案</span><span class="arr">→</span>
+        <span class="st rd">R SIZE=3 @107C</span><span class="arr">→</span>
+        <span class="st chk">OKAY + 再对齐读两扇区</span>
+      </div>
+      <p class="expect"><strong>期望：</strong>不挂死、非 SLVERR。256b 总线上单 beat 物理上只覆盖 32B 窗，merge 的高 4B 可能受限于 strobe；对齐 32b 窥视必须仍看到两扇区图案。</p>
+    </article>
+
+    <article class="tcase" id="t18">
+      <h3>18 · 原子跨界 SLVERR</h3>
+      <p class="meta">llc_test_18_atomic_cross_slverr</p>
+      <p class="vp"><strong>验证点：</strong>原子不允许跨 sector/line。8B Load-Add @<code>0x107C</code> 必须 <code>SLVERR</code>（AXI 2'b10）。</p>
+      <div class="seq">
+        <span class="st wr">write_sz SIZE=3 ATOP ADD @107C</span><span class="arr">→</span>
+        <span class="st err">last_resp === 2'b10</span>
+      </div>
+      <p class="expect"><strong>期望：</strong><code>llc_cross_split</code> 在 <code>slverr_at</code> 时直接 MERGE SLVERR，不发两次 cache op。普通跨界 store 走 split，原子走错误路径。</p>
+    </article>
+
+    <article class="tcase" id="t19">
+      <h3>19 · MSHR 满反压 / 同行 stall</h3>
+      <p class="meta">llc_test_19_mshr_full_stall</p>
+      <p class="vp"><strong>验证点：</strong>后端一次只有 1 个 DDR outstanding，同一 bank 上 <code>NUM_MSHR+1</code> 条缺失会占满 MSHR 并反压 FIFO；最终全部完成。再测同一 line 在 fill 后数据不丢。</p>
+      <div class="seq">
+        <span class="st rd">N+1 条不同 line post_read</span><span class="arr">→</span>
+        <span class="st ddr">串行 fill</span><span class="arr">→</span>
+        <span class="st chk">全部 OKAY</span><span class="arr">→</span>
+        <span class="st wr">同行再写读</span>
+      </div>
+      <p class="expect"><strong>期望：</strong>不超时（80ms）、无 SLVERR。不采样内部 <code>mshr_full</code> 波形，用“压满仍能排空”做功能等价检查。</p>
+    </article>
+
+    <article class="tcase" id="t20">
+      <h3>20 · 复位后 tag 为空</h3>
+      <p class="meta">llc_test_20_reset_tag_empty</p>
+      <p class="vp"><strong>验证点：</strong>WB 写入只存在 cache 的数据，脉冲 <code>rst_n</code> 后 tag occ 全 0，再读走 miss，不应再看到未写回的 <code>DEAD_BEEF</code>。</p>
+      <div class="seq">
+        <span class="st wr">WB 写 DEAD_BEEF 并命中读</span><span class="arr">→</span>
+        <span class="st rst">rst_if.pulse(20)</span><span class="arr">→</span>
+        <span class="st rd">再读同地址</span><span class="arr">→</span>
+        <span class="st chk">≠ DEAD_BEEF 且 ddr_rd_cnt↑</span>
+      </div>
+      <p class="expect"><strong>期望：</strong>VIP slave 里该地址若从未 WT，则为 0。证明复位清 tag，而不是“复位后仍命中脏行”。</p>
+    </article>
+
+    <h2 id="t21">6. SVA case（HTML §3 → test 21–24）</h2>
+    <p>断言在 <code>tb_axi_vip/env/llc_sva.sv</code>，test 只负责打出会触发 property 的流量。失败以仿真 <code>$error</code> / SVA 失败计。</p>
+
+    <article class="tcase" id="t21c">
+      <h3>21 · 同 ID 完成序单调</h3>
+      <p class="meta">llc_test_21_sva_same_id_seq · bind <code>llc_front_id_sva</code></p>
+      <p class="vp"><strong>验证点：</strong>每个 RID 的 RLAST 次数不超过已接受的 AR（禁止“多完成”）。配合 test 内数据序。</p>
+      <div class="seq">
+        <span class="st wr">6 line 预写</span><span class="arr">→</span>
+        <span class="st rd">同 ID post×6</span><span class="arr">→</span>
+        <span class="st chk">golden + inflight[] 断言</span>
+      </div>
+      <p class="expect"><strong>期望：</strong>property 全程成立。这是 HTML「<code>s_rvalid && same_id → seq 单调</code>」在总线上的可观测近似（AXI 不输出内部 seq 号）。</p>
+    </article>
+
+    <article class="tcase" id="t22">
+      <h3>22 · fill ARLEN == 0 或 3</h3>
+      <p class="meta">llc_test_22_sva_fill_arlen · <code>a_fill_len</code></p>
+      <p class="vp"><strong>验证点：</strong>正常 miss 的 DDR AR 为 4 beat（LEN=3）；Bypass/单拍允许 LEN=0。禁止其它长度。</p>
+      <div class="seq">
+        <span class="st wr">Normal 写 miss</span><span class="arr">→</span>
+        <span class="st chk">last_ddr_rd_beats=4</span><span class="arr">→</span>
+        <span class="st apb">Bypass</span><span class="arr">→</span>
+        <span class="st rd">冷读</span><span class="arr">→</span>
+        <span class="st chk">beats∈{1,4} + SVA</span>
+      </div>
+      <p class="expect"><strong>期望：</strong>SVA 在每次 AR handshake 检查。与 scoreboard 的 {1,4} 集合一致，SVA 抓的是握手瞬间的 <code>m_arlen</code>。</p>
+    </article>
+
+    <article class="tcase" id="t23">
+      <h3>23 · 命中路径要求 sector valid</h3>
+      <p class="meta">llc_test_23_sva_hit_needs_valid · <code>a_hit_needs_valid</code></p>
+      <p class="vp"><strong>验证点：</strong><code>hit_sec |→ t_valid[use_way][cur_sec]</code>。valid=0 时不得走命中读写。</p>
+      <div class="seq">
+        <span class="st wr">冷写 s0</span><span class="arr">→</span>
+        <span class="st rd">命中 s0</span><span class="arr">→</span>
+        <span class="st wr">再写 s1（从 invalid 填）</span><span class="arr">→</span>
+        <span class="st rd">命中 s1</span>
+      </div>
+      <p class="expect"><strong>期望：</strong>两次命中时 SVA 为真。若查找比较器误判，会在 fill 完成前拉高 <code>hit_sec</code> 而失败。</p>
+    </article>
+
+    <article class="tcase" id="t24">
+      <h3>24 · Bank FSM 合法编码</h3>
+      <p class="meta">llc_test_24_sva_fsm_legal · <code>a_legal_state</code></p>
+      <p class="vp"><strong>验证点：</strong>当前 RTL 是二进制枚举 0..13（S_IDLE..S_RESP），不是物理 onehot。断言 <code>state ≤ 13</code>。刺激覆盖 miss fill、命中、第二扇区、替换 WB。</p>
+      <div class="seq">
+        <span class="st wr">miss+fill</span><span class="arr">→</span>
+        <span class="st rd">hit</span><span class="arr">→</span>
+        <span class="st wr">sector1</span><span class="arr">→</span>
+        <span class="st wr">ways+1 替换</span>
+      </div>
+      <p class="expect"><strong>期望：</strong>全程无非法 state。若以后改 onehot，把断言换成 <code>$onehot(state)</code> 即可。</p>
+    </article>
+
+    <article class="tcase" id="t25">
+      <h3>25 · VIP 性能套件（00b 业务）</h3>
+      <p class="meta">llc_test_25_perf_suite · <code>svt_axi_port_perf_status</code></p>
+      <p class="vp"><strong>验证点：</strong>不是功能对错，是同一套激励上的延迟 / 吞吐 / DDR 字节。8 个窗口：冷扫、热复用、同 bank、Bypass 对照、matmul 朴素/分块、8 ID outstanding。数字和读法见 <a href="00_perf.html#dash">00b §7</a>。</p>
+      <pre><code>make TEST=llc_test_25_perf_suite sim</code></pre>
+      <p class="expect"><strong>期望：</strong>UVM_ERROR=0；写出 <code>build_vip/llc_perf.json</code>。复用窗口 <code>ddr_rd=0</code>。默认开 <code>llc_ddr_timing</code>：<code>row_hit_sector1</code> 的 <code>page_hit</code> 应等于 fill 次数。关时序：<code>+DDR_TIMING=0</code>。</p>
+    </article>
+
+    <h2 id="run">7. 如何跑</h2>
+    <h3>VIP + VCS（功能集）</h3>
+    <pre><code>export DESIGNWARE_HOME=/path/to/synopsys
+export VIP_FILELIST=$DESIGNWARE_HOME/vip/svt/amba_svt/latest/sverilog/svt_axi.f
+cd tb_axi_vip
+make TEST=llc_test_02_wr_rd_miss_hit sim
+make list
+make regress</code></pre>
+    <p>Windows：<code>.\tb_axi_vip\run_vcs.ps1 llc_test_01_csr_info</code></p>
+    <p>宽度宏：<code>tb_axi_vip/include/llc_tb_defines.svh</code>，经 <code>svt_axi_user_defines.svi</code> 灌进 VIP。字段名随 VIP 版本变化时，只改 <code>llc_svt_if_conn.sv</code>、<code>llc_env.sv</code>、<code>llc_seq_lib.sv</code>。</p>
+
+    <h3>时钟产生器（common VIP）</h3>
+    <p>DUT 时钟不再用 <code>forever #1ns</code>，由 <code>tb_axi_vip/common/clk_gen_frac.sv</code> 按频率 / 占空比 / 抖动产生。默认 500 MHz、50%、无抖动，与原来半周期 1 ns 兼容。4 nm 1 GHz 与波形说明见 <a href="11_clk_gen.html">11 时钟产生器</a>。</p>
+    <pre><code>make TEST=llc_test_01_csr_info CLK_FREQ_HZ=1000000000
+make clk_tb    # 不依赖 AXI VIP，只测时钟模块</code></pre>
+
+    <h3>无 VIP 冒烟（Verilator）</h3>
+    <p><code>tb/tb_llc.sv</code> + <code>axi_ddr_model</code> 覆盖 §1 同类定向，不替代 VIP 的 ATOP/monitor/SVA。</p>
+    <pre><code>make sim</code></pre>
+    <div class="note">Data SRAM 默认 2MB，Verilator 编译较重。调试可把 <code>llc_pkg</code> 改为 1 bank / 2-way。QoS 定量需要带队列的 DDR BFM，本计划不做。</div>
+
+    <h2 id="gate">8. 后仿真（VIP TB + TT SDF）</h2>
+    <p>同一套 <code>tb_axi_vip</code>。Makefile 用宏 <code>GATE=1</code> 切 DUT filelist 和 <code>+define+GATE_SIM</code>，不另起一套 TB。<code>tb_top.u_llc</code> 例化名不变；宏只换编译集、库、SDF。网表 / SDF 是 TSRAM 增量 <code>route_opt</code> 产物（<a href="21_incr_route_tsram.html">21</a>）。</p>
+    <h3>Makefile 宏怎么隔离 RTL / 网表</h3>
+    <table>
+      <thead><tr><th></th><th>RTL（<code>GATE=0</code>）</th><th>后仿（<code>GATE=1</code>）</th></tr></thead>
+      <tbody>
+        <tr><td>DUT filelist</td><td><code>filelist.f</code>（<code>rtl/*.sv</code>）</td><td><code>filelist_gate.f</code>（SMOKE <code>llc_pkg.sv</code> + <code>llc_top.incr.v</code>）</td></tr>
+        <tr><td>TB filelist</td><td colspan="2"><code>filelist_tb.f</code>（delay cell、<code>clk_gen</code>、APB/SVA/pkg、<code>tb_top</code>）两边都编</td></tr>
+        <tr><td>例化</td><td colspan="2"><code>tb_top.u_llc</code> + <code>u_io_dly</code>；不 <code>`ifdef</code> 两套 DUT</td></tr>
+        <tr><td>宏</td><td>无</td><td><code>+define+GATE_SIM +define+LLC_SYN_SMOKE</code></td></tr>
+        <tr><td>库</td><td>RTL <code>llc_sram_1rw</code></td><td><code>-v</code> 7T SVT <code>tcbn28hpcplusbwp7t40p140.v</code> + TS1N28 <code>tt0p9v25c.v</code></td></tr>
+        <tr><td>SDF</td><td>无</td><td><code>$sdf_annotate</code> TT MAXIMUM → <code>u_llc</code>；<code>+neg_tchk -negdelay</code></td></tr>
+        <tr><td><code>llc_pkg</code></td><td>默认 4 bank / 16 way</td><td>SMOKE 1 bank / 2 way / 8KB，对齐网表</td></tr>
+        <tr><td>SVA</td><td><code>bind llc_top</code> + <code>bind llc_bank</code></td><td><code>`ifndef GATE_SIM</code> 关掉 <code>bind llc_bank</code>（网表模块名 <code>llc_bank_0</code>）</td></tr>
+        <tr><td>工作目录</td><td><code>build_vip/</code></td><td><code>build_vip_gate/</code></td></tr>
+      </tbody>
+    </table>
+    <p>编译始终 <code>-f $(DUT_FILELIST) -f filelist_tb.f</code>。根目录 <code>make vip-gate</code> 转到 <code>tb_axi_vip</code> 的 <code>gate-smoke</code>。</p>
+    <h3>网表 / SDF / 库路径</h3>
+    <table>
+      <thead><tr><th>角色</th><th>路径</th></tr></thead>
+      <tbody>
+        <tr><td>网表</td><td><code>syn/tsram/icc/netlist/llc_top.incr.v</code></td></tr>
+        <tr><td>TT SDF</td><td><code>syn/tsram/pt/netlist_incr/llc_top.pt.tt.sdf</code></td></tr>
+        <tr><td>标准单元</td><td><code>/home/ray/ic/cell_lib/tcbn28hpcplusbwp7t40p140.v</code>（<code>specify (0,0)</code>，延迟由 SDF 填）</td></tr>
+        <tr><td>SRAM</td><td>foundry <code>ts1n28hpcphvtb128x32m4swbaso_180a_tt0p9v25c.v</code>（宏无 SDF CELLTYPE，用自身 <code>specify</code>）</td></tr>
+      </tbody>
+    </table>
+    <h3>I/O delay cell（按 bit，从 SDF 抽）</h3>
+    <p>不再用统一 0.6 ns。脚本从 TT SDF 对每个输入 bit 走 INTERCONNECT + 组合 IOPATH，停在第一级 FF 的 D，得到 <code>Tpin2d</code>；能反推到 clk 的再算 <code>Tclk_max + Thold − Tpin2d</code>。植入 <code>T_tb = 该值 + 1 ps</code>（timescale 1ns/1ps）。输出只垫 1 ps：Q→port 已在 DUT SDF 里。256b <code>s_wdata</code> 的 T_tb 从 0.086 到 0.286 ns、110 个不同值。门级电路（bit 0 CKAND、bit 255 INR2、wstrb 落到 rfifo）和抽取关键字见 <a href="22_gate_io_delay.html#gates">22 门级例子</a>、<a href="22_gate_io_delay.html#script">脚本</a>。握手不对称时 VIP 会报 <code>BVALID asserted before WVALID</code>，见 <a href="22_gate_io_delay.html#align">22 为什么要对齐</a>、<a href="22_gate_io_delay.html#case">特殊案例</a>。</p>
+    <p>CSR <code>prdata</code> 是寄存器（<code>llc_csr</code> ACCESS 拍才更新）。输出 1 ps + SDF clk→Q 仍可能让半周期采样看到复位 0。APB driver 在 <code>pready</code> 后再等一拍 posedge，neg edge 采样（<code>llc_apb_agent.sv</code>）。</p>
+    <h3>怎么跑</h3>
+    <pre><code>source setup.sh
+cd tb_axi_vip
+make GATE=1 TEST=llc_test_01_csr_info sim
+make gate-smoke    # 01–05，内部强制 GATE=1
+make gate-gls      # 后仿风险 26–33（clk_gen_frac）
+make io-delay      # 从 TT SDF 重抽 per-bit delay</code></pre>
+    <p>仓库根目录：<code>make vip-gate</code>。日志 <code>build_vip_gate/comp.log</code>、<code>llc_test_0N_*.log</code>。后仿时钟必须 500 MHz（默认），和 P&amp;R 2.00 ns 一致。<code>$sdf_annotate</code> 第一参必须是已初始化字符串（不能运行时 <code>$value$plusargs</code> 覆盖，否则 IAFSDFA / STASKEC_IFNSDFA）。</p>
+    <h3>gate-smoke 结果（TT SDF MAXIMUM，2026-09-21）</h3>
+    <table>
+      <thead><tr><th>TEST</th><th>VP</th><th>UVM_ERROR</th><th>备注</th></tr></thead>
+      <tbody>
+        <tr><td><code>llc_test_01_csr_info</code></td><td>PASS <code>INFO=07080201</code></td><td>0</td><td>per-bit delay 重跑仍过。SMOKE INFO 几何不变。</td></tr>
+        <tr><td><code>llc_test_02_wr_rd_miss_hit</code></td><td>PASS</td><td>0</td><td>write-miss fill + read-hit</td></tr>
+        <tr><td><code>llc_test_03_sector1_fill</code></td><td>PASS</td><td>0</td><td>握手未对齐时 VIP 报 BVALID before WVALID / bvalid_interrupted；W/B 抬到 0.400 ns 后过。见 <a href="22_gate_io_delay.html#align">为什么要对齐</a></td></tr>
+        <tr><td><code>llc_test_04_sector0_intact</code></td><td>PASS</td><td>0</td><td>两扇区都在</td></tr>
+        <tr><td><code>llc_test_05_atomic_add</code></td><td>PASS</td><td>0</td><td>AXI5 AtomicLoad ADD</td></tr>
+      </tbody>
+    </table>
+    <p>日志 <code>build_vip_gate/llc_test_0N_*.log</code>。SDF 启动时打印 <code>Doing SDF annotation ...... Done</code>。</p>
+    <div class="note">宏里没有 CLK→Q SDF，SRAM 延迟用 foundry Verilog 的 <code>specify</code>。不要用 DC 的 <code>syn/tsram/netlist/llc_top.sdf</code>（互连 0）。不要配 19 的 <code>routed.v</code>。</div>
+
+    <h3 id="gls-risk">后仿风险专项 26–33</h3>
+    <p>gate-smoke 是功能 sanity。Async / False Path / MCP 那类风险另有 8 个 case，全部经 <code>clk_gen_if.apply</code> 驱动小数分频时钟产生器。映射、造法和签核见 <a href="24_gls_timing_risk.html">24 后仿时序风险</a>。</p>
+    <pre><code>make GATE=1 TEST=llc_test_26_gls_setup_hf sim
+make GATE=1 gate-gls          # 26–33
+# 仓库根：make vip-gls</code></pre>
+
+    <h2 id="formal">9. Formal（JasperGold）</h2>
+    <p>UVM 不穷尽仲裁 / FIFO / PLRU / ATOP lane / 跨扇区 FSM。这些切成 unit 用 Jasper 证，计划、电路图和怎么跑见 <a href="23_formal.html">23 Formal</a>。<code>make formal</code> 或 <code>make -C formal prove</code>。</p>
+
+    <div class="pager" id="pager"></div>
+  </main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

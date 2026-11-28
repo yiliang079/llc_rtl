@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>10 Debug 存档 · LLC RTL</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">LLC RTL</div>
+    <h1>Last Level Cache</h1>
+    <div class="tag">AXI5 · PIPT · Sectored</div>
+    <nav id="nav"></nav>
+  </aside>
+  <main>
+    <div class="crumb">文档 / 验证</div>
+    <h1 class="page">10 VIP TB Debug 存档</h1>
+    <p class="lead">把 2026-09-17～18 这次把 <code>tb_axi_vip</code> 从“编不过 / 跑不起来”调到 <strong>24/24 PASS</strong> 的全部报错收成一份可离线打开的记录：错误现场、原因、流程图（SVG 图片）、改前源码、改后源码。覆盖 RTL、SVA、TB。不含许可证破解。</p>
+
+    <div class="ok">最终回归（seed=1）：24 PASS，0 FAIL，0 TIMEOUT，UVM_ERROR=0，UVM_FATAL=0。环境：VCS V-2023.12-SP1 + UVM-1.2 + VC VIP AMBA AXI V-2023.09，WSL2 Rocky。</div>
+
+    <div class="jump">
+      <a href="#toc">总表</a>
+      <a href="#c">编译</a>
+      <a href="#e">环境</a>
+      <a href="#r01">01 CSR</a>
+      <a href="#r10">10 FATAL</a>
+      <a href="#sva">SVA</a>
+      <a href="#reg">回归 FAIL/TO</a>
+    </div>
+
+    <h2 id="toc">1. 问题总表</h2>
+    <table>
+      <thead>
+        <tr><th>#</th><th>层</th><th>触发</th><th>现象</th><th>根因（一句话）</th><th>结果</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>C1</td><td>RTL</td><td>VCS 编译</td><td><code>cross</code> 非法标识符</td><td>SV 保留字当信号名</td><td>改 <code>is_cross</code></td></tr>
+        <tr><td>C2</td><td>TB</td><td>VCS 编译</td><td>未知字段 <code>atomic_type</code></td><td>V-2023.09 字段名是 <code>atomic_transaction_type</code></td><td>对照 VIP 头文件改枚举</td></tr>
+        <tr><td>C3</td><td>TB</td><td>VCS 编译</td><td>未知 <code>wdata_user_width</code></td><td>端口配置字段是 <code>data_user_width</code> / <code>resp_user_width</code></td><td>改 cfg</td></tr>
+        <tr><td>C4</td><td>RTL</td><td>VCS 编译</td><td>PLRU <code>lvl</code> 多驱动</td><td>模块级 integer 被两个 always_comb 写</td><td>循环变量改成块内声明</td></tr>
+        <tr><td>C5</td><td>TB</td><td>链接</td><td>undefined VipCommonNtb</td><td>未链 VIP 公共 DPI 库</td><td>Makefile 加 <code>VipCommonNtb.dl</code></td></tr>
+        <tr><td>E1</td><td>环境</td><td>仿真 @0</td><td>AMBA VIP license FATAL</td><td>许可证无效/不一致，不是缺源码文件</td><td>合法安装并激活 VIP 后消失</td></tr>
+        <tr><td>01</td><td>TB</td><td>case 01</td><td>51× ARESETn=X</td><td>拆成两套 <code>svt_axi_if</code>，slave 监视未驱动口</td><td>合成一套 axi_if</td></tr>
+        <tr><td>02</td><td>TB</td><td>case 01</td><td>CSR INFO=0</td><td>APB clocking 在 ACCESS 沿采到旧 prdata</td><td>negedge 再采</td></tr>
+        <tr><td>03</td><td>TB</td><td>case 10</td><td>CNST-CIF qos FATAL</td><td><code>awqos_enable=0</code> 强制 qos=0，seq 写 8</td><td>打开 QoS</td></tr>
+        <tr><td>04</td><td>TB</td><td>case 10</td><td>wait_for_wready FATAL</td><td>AWUSER=X → lightest=X → mem_arb 全 X</td><td>打开 USER</td></tr>
+        <tr><td>05</td><td>TB</td><td>case 10</td><td>VIP slave 侧带 X</td><td>DUT master 无 LOCK/CACHE/PROT 口</td><td>conn 接到 0</td></tr>
+        <tr><td>06</td><td>SVA</td><td>大量 VP24</td><td>illegal state=13</td><td>断言上界写成 12，S_RESP 实际是 13</td><td>上界 13→14</td></tr>
+        <tr><td>07</td><td>SVA/TB</td><td>case 05 FAIL</td><td>VP21 + 空 rresp</td><td>AtomicLoad 无 AR；seq 当普通 WRITE</td><td>ATOMIC 模型 + VP21 计 AW</td></tr>
+        <tr><td>08</td><td>RTL</td><td>case 06 FAIL</td><td>FP32 1+1=4.0</td><td>hidden bit 被并进尾数</td><td><code>mant_n[26:3]</code></td></tr>
+        <tr><td>09</td><td>RTL</td><td>13/14/19/24 TO</td><td>B/R 永远等不到</td><td>DDR 1 outstanding，bank 叠发 mem cmd</td><td><code>need_rsp</code> + <code>S_MEM_WAIT</code></td></tr>
+        <tr><td>10</td><td>TB/SVA</td><td>case 15 FAIL</td><td>ddr_wr_cnt 未涨；VP23</td><td>WT posted 检查过早；hit_sec 残留</td><td>等待计数；VP23 收窄</td></tr>
+        <tr><td>11</td><td>RTL/TB</td><td>case 17 FAIL</td><td>跨 0x1080 丢字节</td><td>pack 不绕回；split strobe 只盖 32B</td><td>wrap + 按字节切</td></tr>
+        <tr><td>12</td><td>TB</td><td>case 18 FATAL</td><td>is_valid ADDR 0x107c</td><td>VIP 拒未对齐原子；类定义在 create 之后</td><td>子类提前定义并绕过对齐检查</td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="c">2. 编译期（第一次 make sim）</h2>
+    <p>当时还跑不到 UVM。VCS 按下面顺序炸掉，都修完才链上 simv。</p>
+
+    <div class="bug" id="c1">
+      <h3>C1 · RTL 保留字 <code>cross</code></h3>
+      <p class="meta"><span class="badge rtl">RTL</span><span class="badge comp">编译</span> 文件 <code>rtl/llc_cross_split.sv</code></p>
+      <p><strong>为什么报错：</strong> SystemVerilog 里 <code>cross</code> 是 covergroup 交叉覆盖的关键字，不能当 net/variable 名。VCS 直接 Error。</p>
+      <div class="pair">
+        <div class="side">
+          <h4>改前</h4>
+<pre class="bad"><code>logic cross, slverr_at;
+assign cross = in_v &amp;&amp; (crosses_sector(...) ||
+                         crosses_line(...));
+assign slverr_at = cross &amp;&amp; in_req.atomic;</code></pre>
+        </div>
+        <div class="side">
+          <h4>改后</h4>
+<pre class="good"><code>logic is_cross, slverr_at;
+assign is_cross  = in_v &amp;&amp; (crosses_sector(...) ||
+                            crosses_line(...));
+assign slverr_at = is_cross &amp;&amp; in_req.atomic;</code></pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="bug" id="c2">
+      <h3>C2 · VIP 原子字段名</h3>
+      <p class="meta"><span class="badge tb">TB</span><span class="badge comp">编译</span> 文件 <code>tb_axi_vip/seq/llc_seq_lib.sv</code></p>
+      <p><strong>为什么报错：</strong> 本 VIP 是 V-2023.09，事务类没有 <code>atomic_type = NONATOMIC</code> 这套旧名字，而是 <code>atomic_transaction_type</code> + <code>atomic_xact_op_type</code>，事务种类是 <code>xact_type = ATOMIC</code>。</p>
+      <div class="pair">
+        <div class="side">
+          <h4>改前（对不上头文件）</h4>
+<pre class="bad"><code>req.atomic_type = svt_axi_transaction::STORE;
+req.atomic_op   = ... ATOMICSTORE_ADD;</code></pre>
+        </div>
+        <div class="side">
+          <h4>改后</h4>
+<pre class="good"><code>req.xact_type = svt_axi_transaction::ATOMIC;
+req.atomic_transaction_type = svt_axi_transaction::LOAD;
+req.atomic_xact_op_type     = svt_axi_transaction::ATOMICLOAD_ADD;</code></pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="bug" id="c3">
+      <h3>C3 · 端口配置 USER 宽度字段</h3>
+      <p class="meta"><span class="badge tb">TB</span><span class="badge comp">编译</span> 文件 <code>tb_axi_vip/env/llc_env_cfg.sv</code></p>
+      <p><strong>为什么报错：</strong> <code>svt_axi_port_configuration</code> 没有 <code>wdata_user_width</code> / <code>rdata_user_width</code> / <code>buser_width</code>，对应字段是 <code>data_user_width</code>、<code>resp_user_width</code>。</p>
+<pre class="good"><code>p.addr_user_width = llc_pkg::AXI_USER_W;
+p.data_user_width = llc_pkg::AXI_USER_W;
+p.resp_user_width = llc_pkg::AXI_USER_W;</code></pre>
+    </div>
+
+    <div class="bug" id="c4">
+      <h3>C4 · PLRU 循环变量多驱动</h3>
+      <p class="meta"><span class="badge rtl">RTL</span><span class="badge comp">编译</span> 文件 <code>rtl/llc_plru.sv</code></p>
+      <p><strong>为什么报错：</strong> <code>integer lvl</code> 写在模块作用域，更新树和选 victim 两个 <code>always_comb</code> 都写它，VCS 报 multi-driven。这是综合/仿真语义问题，不是 PLRU 算法错。</p>
+      <div class="pair">
+        <div class="side">
+          <h4>改前</h4>
+<pre class="bad"><code>integer s, node, lvl;
+always_comb begin
+  for (lvl = 0; lvl &lt; WAY_W; lvl = lvl + 1)
+    ...
+end
+always_comb begin
+  for (lvl = 0; lvl &lt; WAY_W; lvl = lvl + 1)
+    ...
+end</code></pre>
+        </div>
+        <div class="side">
+          <h4>改后</h4>
+<pre class="good"><code>always_comb begin
+  integer lvl;
+  t_upd = tree[upd_set];
+  for (lvl = 0; lvl &lt; WAY_W; lvl = lvl + 1)
+    ...
+end
+always_comb begin
+  integer lvl;
+  ...
+end</code></pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="bug" id="c5">
+      <h3>C5 · 链接缺 VipCommonNtb</h3>
+      <p class="meta"><span class="badge tb">TB</span><span class="badge comp">链接</span> 文件 <code>tb_axi_vip/Makefile</code></p>
+      <p><strong>为什么报错：</strong> VIP 运行时依赖公共 C 库。只编 SV、不链 <code>VipCommonNtb.dl</code> 会在 g++ link 阶段失败。</p>
+<pre class="good"><code># 链接行加入（路径随 DESIGNWARE_HOME）
+.../vip/common/latest/C/lib/amd64/VipCommonNtb.dl</code></pre>
+    </div>
+
+    <h2 id="e">3. 环境：VIP 许可证（E1）</h2>
+    <div class="bug">
+      <p class="meta"><span class="badge env">环境</span><span class="badge fail">FATAL @0</span></p>
+      <div class="log">UVM_ERROR ... [LICENSING] Encountered SLI error 'Invalid (inconsistent) license key.'
+UVM_FATAL ... [LICENSING] License checkout failure. Not able to acquire a valid license for AMBA VIP</div>
+      <p><strong>分析：</strong> 这不是缺某个 <code>.sv</code>，是仿真 0 时刻 checkout AMBA VIP feature 失败。工具链、VIP 版本、许可证文件三者必须一致。后来用<strong>合法安装并激活</strong>的 V-2023.09 VIP 之后，这条 FATAL 消失。本文不记录任何解密/破解步骤。</p>
+    </div>
+
+    <h2 id="r01">4. Case 01：55 个 UVM_ERROR（ARESETn + CSR）</h2>
+    <p>VIP 合法之后第一次跑 <code>llc_test_01_csr_info</code>：51 次复位检查 + 4 次 INFO 读回 0。RTL 的 INFO 编码本身是对的。</p>
+
+    <div class="bug" id="b01">
+      <h3>Bug 01 · 两套 axi_if，slave 口 ARESETn=X</h3>
+      <p class="meta"><span class="badge tb">TB</span> <code>llc_svt_if_conn.sv</code> / <code>tb_top.sv</code></p>
+      <div class="log">signal_valid_aresetn : ARESETn = X   （约 51 次，slave[0]）</div>
+      <p><strong>分析：</strong> <code>svt_axi_system_env</code> 只认<strong>一套</strong> <code>svt_axi_if</code>。TB 却例化 <code>front_if</code> + <code>back_if</code>。UVM slave agent 盯的是 <code>front_if.slave_if[0]</code>，这根 <code>aresetn</code> 没人驱动；真正接到 DUT 后端的是 <code>back_if</code>，VIP 根本看不见。</p>
+      <div class="diag">
+        <img class="flowimg" src="assets/debug/b08_aresetn.svg" alt="两套 if 导致 ARESETn=X" />
+        <div class="cap">图：错误连接。slave 监视器和 DUT 后端不在同一套 interface 上。</div>
+      </div>
+      <div class="diag">
+        <img class="flowimg" src="assets/debug/b08_aresetn_fix.svg" alt="合成一套 axi_if" />
+        <div class="cap">图：修复后 master_if[0] 打前端，slave_if[0] 当 DDR，复位一起驱。</div>
+      </div>
+      <div class="pair">
+        <div class="side">
+          <h4>改前</h4>
+<pre class="bad"><code>svt_axi_if front_if(...);
+svt_axi_if back_if(...);
+// env 拿到的 vif = front_if
+// DUT 后端却接到 back_if</code></pre>
+        </div>
+        <div class="side">
+          <h4>改后</h4>
+<pre class="good"><code>svt_axi_if axi_if(...);
+// master_if[0] → DUT slave（核侧）
+// slave_if[0]  → DUT master（DDR）
+assign axi_if.master_if[0].aresetn = rst_n;
+assign axi_if.slave_if[0].aresetn  = rst_n;</code></pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="bug" id="b02">
+      <h3>Bug 02 · APB 在 ACCESS 沿采到旧 prdata</h3>
+      <p class="meta"><span class="badge tb">TB</span> <code>llc_apb_agent.sv</code></p>
+      <div class="log">VP01 比较失败  INFO 读回 00000000  （期望 07081004）</div>
+      <p><strong>分析：</strong> DUT <code>pready</code> 恒 1，<code>prdata</code> 是 ACCESS 拍 posedge 才更新的寄存器。Driver 若用 clocking <code>#1step</code> 在 ACCESS 沿采样，采到的是上一拍的 0。INFO 寄存器硬件没算错：<code>{SEC_OFF_W=7, LINE_OFF_W=8, NUM_WAYS=16, NUM_BANKS=4} = 07081004</code>。</p>
+      <div class="diag">
+        <img class="flowimg" src="assets/debug/b09_apb.svg" alt="APB 采样时序" />
+        <div class="cap">图：必须等 ACCESS 之后的 negedge，让 NBA 更新完成再采。</div>
+      </div>
+<pre class="good"><code>@(posedge vif.clk);                 // ACCESS: PENABLE=1
+vif.penable &lt;= 1'b1;
+@(posedge vif.clk);
+while (!vif.pready) @(posedge vif.clk);
+@(negedge vif.clk);                 // NBA 之后
+tr.rdata = vif.prdata;</code></pre>
+    </div>
+
+    <h2 id="r10">5. Case 10 FATAL（三层叠在一起）</h2>
+    <p>用户报 <code>llc_test_10_rand_incr_wrap</code> fetal。第一层是 randomize，修完之后变成 <code>wait_for_wready</code> 超时，再修侧带才真正 PASS。</p>
+
+    <div class="bug" id="b03">
+      <h3>Bug 03 · QoS 约束冲突</h3>
+      <p class="meta"><span class="badge tb">TB</span> 59 ns，第一笔 AXI 写</p>
+      <div class="log">Error-[CNST-CIF] Constraints inconsistency failure
+UVM_FATAL seq/llc_seq_lib.sv  [SEQ] randomize failed
+VIP: awqos_enable==0 → qos 必须为 0
+SEQ: qos == local::qos == 4'h8</div>
+      <p><strong>为什么报错：</strong> DUT 文档规定 demand fill 用 AxQOS=8、lightest=0。Sequence 默认打 8。VIP 默认 <code>awqos_enable=0</code>，认为 AWQOS 信号不存在，写事务 qos 只能是 0。约束无解，<code>randomize()</code> 失败后 <code>uvm_fatal</code>。Case 10 一上来就是 <code>burst_rw</code> 写突发，所以最先爆。</p>
+      <div class="diag">
+        <img class="flowimg" src="assets/debug/b10_qos.svg" alt="QoS 约束冲突" />
+      </div>
+      <p><strong>如何改：</strong> 打开端口 QoS，而不是把 sequence 改成永远 qos=0（否则 lightest 测不了）。</p>
+<pre class="good"><code>p.awqos_enable = 1;
+p.arqos_enable = 1;</code></pre>
+    </div>
+
+    <div class="bug" id="b04">
+      <h3>Bug 04 · AWUSER=X，fill 发不出去</h3>
+      <p class="meta"><span class="badge tb">TB</span> + DUT 对 USER 的依赖</p>
+      <div class="log">UVM_FATAL ... wait_for_wready  (约 1000 拍)</div>
+      <p><strong>分析：</strong> VIP 默认 <code>awuser_enable=0</code>，AWUSER 恒 X。DUT 用 <code>AWUSER[0]</code> 当 lightest。X 进 <code>llc_mem_arb</code> 后 writeback / demand / lightest 三项请求全是 X，仲裁不出力。Bank 停在 <code>S_FILL_ISSUE</code>，前端 FIFO 填满后 <code>WREADY</code> 拉低，VIP 超时 FATAL。</p>
+      <div class="diag">
+        <img class="flowimg" src="assets/debug/b11_awuser.svg" alt="AWUSER X 导致 fill 卡死" />
+      </div>
+      <div class="pair">
+        <div class="side">
+          <h4>仲裁组合（rtl/llc_mem_arb.sv）</h4>
+<pre><code>wb_req[i]   = cmd_v &amp;&amp; !is_fill &amp;&amp; !single_beat;
+lite_req[i] = cmd_v &amp;&amp;  is_fill &amp;&amp;  lightest;
+dem_req[i]  = cmd_v &amp;&amp; !lite &amp;&amp; !wb;</code></pre>
+        </div>
+        <div class="side">
+          <h4>改后 cfg</h4>
+<pre class="good"><code>p.awuser_enable = 1;
+p.aruser_enable = 1;
+// sequence 约束 addr_user，避免再随机成 X</code></pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="bug" id="b05">
+      <h3>Bug 05 · 后端侧带未驱动</h3>
+      <p class="meta"><span class="badge tb">TB</span> <code>llc_svt_if_conn.sv</code></p>
+      <p><strong>为什么报错：</strong> DUT AXI master 没有 ARLOCK/ARCACHE/ARPROT/ARUSER 等端口，VIP slave 采样到 X，协议检查告警甚至卡握手。把未使用侧带接到 0，并给 slave 配全 48-bit 地址映射。</p>
+<pre class="good"><code>assign axi_if.slave_if[0].awlock  = '0;
+assign axi_if.slave_if[0].awcache = '0;
+assign axi_if.slave_if[0].awprot  = '0;
+assign axi_if.slave_if[0].awuser  = '0;
+// AR 通道同样接地
+axi_sys_cfg.set_addr_range(0, 48'h0, 48'hFFFF_FFFF_FFFF);</code></pre>
+    </div>
+
+    <h2 id="sva">6. 大量 SVA：VP24 误报</h2>
+    <div class="bug" id="b06">
+      <h3>Bug 06 · S_RESP 编码 13，断言写成 ≤12</h3>
+      <p class="meta"><span class="badge sva">SVA</span> <code>tb_axi_vip/env/llc_sva.sv</code> 绑定 <code>llc_bank.state</code></p>
+      <div class="log">VP24 FAIL: illegal bank FSM state=13
+VP24 FAIL: illegal bank FSM state=0   （$error 后再打印当前值）</div>
+      <p><strong>分析：</strong> <code>typedef enum logic [3:0]</code> 从 0 递增：<code>S_INSTALL=12</code>，<strong><code>S_RESP=13</code></strong>。断言 <code>state &lt;= 4'd12</code> 把合法 RESP 当成非法。成对出现的 state=0 是 <code>$error</code> 打印了 NBA 之后的当前值，采样时刻其实是 13。VP21/22/23 当时并没有真失败。</p>
+      <div class="diag">
+        <img class="flowimg" src="assets/debug/b13_vp24.svg" alt="VP24 状态编码" />
+      </div>
+      <div class="pair">
+        <div class="side">
+          <h4>改前</h4>
+<pre class="bad"><code>localparam logic [3:0] S_RESP = 4'd12;
+assign enc_ok = (state &lt;= S_RESP);
+...
+else $error("... state=%0d", state);</code></pre>
+        </div>
+        <div class="side">
+          <h4>改后（后来又加 S_MEM_WAIT）</h4>
+<pre class="good"><code>localparam logic [3:0] S_RESP     = 4'd13;
+localparam logic [3:0] S_MEM_WAIT = 4'd14;
+assign enc_ok = (state &lt;= S_MEM_WAIT);
+else $error("... state=%0d", $sampled(state));</code></pre>
+        </div>
+      </div>
+    </div>
+
+    <h2 id="reg">7. 全量回归：5 FAIL + 4 TIMEOUT</h2>
+    <p>打开 QoS/USER、修完 VP24 之后跑 24 case：15 PASS / 5 FAIL（05、06、15、17、18）/ 4 TIMEOUT（13、14、19、24）。下面按根因分组。</p>
+
+    <div class="bug" id="b07">
+      <h3>Bug 07 · Case 05 AtomicLoad 无 AR</h3>
+      <p class="meta"><span class="badge sva">SVA</span><span class="badge tb">TB</span> FAIL</p>
+      <div class="log">VP21 FAIL: RLAST id=.. with no outstanding AR
+VIP：rresp 队列为空 / 事务类型仍是 WRITE</div>
+      <p><strong>分析：</strong> AXI5 AtomicLoad 通道是 <strong>AW + W + B + R</strong>，没有 AR。旧 VP21 按“每个 RLAST 必须有对应 AR”计数，Load 原子一回来就 underrun。Sequence 若把事务当成普通 WRITE，VIP 不会在 R 通道收数据，scoreboard/last_resp 也对不上。</p>
+      <div class="diag">
+        <img class="flowimg" src="assets/debug/b14_atomic.svg" alt="AtomicLoad 通道" />
+      </div>
+      <div class="pair">
+        <div class="side">
+          <h4>VP21 改前</h4>
+<pre class="bad"><code>// 只在 AR handshake 时 inflight++
+if (s_arvalid &amp;&amp; s_arready) inflight[arid]++;
+assert (inflight[rid] != 0);</code></pre>
+        </div>
+        <div class="side">
+          <h4>VP21 改后</h4>
+<pre class="good"><code>function atop_has_r(atop);
+  return (atop[5:4]==2'b10) ||
+         (atop==6'b110000) || (atop==6'b110001);
+endfunction
+// AW 且 ATOP 会回 R 时同样 inflight++</code></pre>
+        </div>
+      </div>
+      <p>TB：<code>send_rw</code> 对 ATOP 设 <code>xact_type=ATOMIC</code>，并填 LOAD/STORE 与 ADD/CLR/… 操作码；会回数据的原子预先 <code>rresp = new[beats]</code>。</p>
+    </div>
+
+    <div class="bug" id="b08">
+      <h3>Bug 08 · Case 06 FP32 1.0+1.0=4.0</h3>
+      <p class="meta"><span class="badge rtl">RTL</span> <code>rtl/llc_fp32_alu.sv</code> FAIL</p>
+      <p><strong>分析：</strong> 规格化后 hidden bit 在 <code>mant_n[26]</code>，IEEE-754 单精尾数是 23 bit，应取 <code>[25:3]</code>。写成 <code>mant_n[26:2]</code> 等于把 hidden 也算进尾数，指数相当于多偏了 1：1+1 变成 4。</p>
+      <div class="diag">
+        <img class="flowimg" src="assets/debug/b15_fp32.svg" alt="FP32 尾数提取" />
+      </div>
+      <div class="pair">
+        <div class="side">
+          <h4>改前</h4>
+<pre class="bad"><code>m24    = {1'b0, mant_n[26:2]};
+guard  = mant_n[1];
+roundb = mant_n[0];
+sticky = 1'b0;          // 少了一位</code></pre>
+        </div>
+        <div class="side">
+          <h4>改后</h4>
+<pre class="good"><code>m24    = {1'b0, mant_n[26:3]};
+guard  = mant_n[2];
+roundb = mant_n[1];
+sticky = mant_n[0];</code></pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="bug" id="b09">
+      <h3>Bug 09 · TIMEOUT 13/14/19/24：DDR 单 outstanding 死锁</h3>
+      <p class="meta"><span class="badge rtl">RTL</span><span class="badge to">TIMEOUT</span>
+        <code>llc_bank.sv</code> / <code>llc_axi_master.sv</code> / <code>llc_pkg.sv</code></p>
+      <p><strong>现象：</strong> 替换写回或 miss fill 之后，前端 BVALID/RVALID 永远等不到，90s 墙钟被 kill。Case 24 只是打流量，同样会走进这条路径。</p>
+      <p><strong>分析：</strong> 后端 AXI master <strong>同时只允许 1 笔 outstanding</strong>。Bank 发完 line WB（或 fill）立刻回到 <code>S_IDLE</code>，又发下一笔 mem cmd；master 还停在 <code>M_RSP</code> 等 bank 收 <code>mem_rsp</code>。而 bank <strong>只在 IDLE 才收 mem_rsp</strong>。两边互相等。</p>
+      <div class="diag">
+        <img class="flowimg" src="assets/debug/b16_deadlock.svg" alt="DDR 死锁与修复" />
+      </div>
+      <p><strong>如何改：</strong></p>
+      <ol>
+        <li>命令结构加 <code>need_rsp</code>：line WB、posted WT 不需要回包。</li>
+        <li>Master 在 <code>M_B</code>：<code>!need_rsp</code> 则直接 <code>M_IDLE</code>，不占 M_RSP。</li>
+        <li>Bank 增加 <code>S_MEM_WAIT</code>（编码 14）：fill/IMM 发出后停在这里收 rsp。</li>
+        <li>WT miss：先 fill，INSTALL 最后一拍 <code>post_wt</code>，再发单拍 DDR 写。</li>
+      </ol>
+      <div class="pair">
+        <div class="side">
+          <h4>pkg / master 改后</h4>
+<pre class="good"><code>// llc_mem_cmd_t
+logic need_rsp;  // 1=等 M_RSP
+
+// llc_axi_master M_B
+if (cmd.need_rsp) st &lt;= M_RSP;
+else              st &lt;= M_IDLE;  // posted</code></pre>
+        </div>
+        <div class="side">
+          <h4>bank 状态机改后</h4>
+<pre class="good"><code>S_WB_ISSUE:   need_rsp = 0;  // 发完去 TAG_ALLOC
+S_FILL_ISSUE: need_rsp = 1 或 IMM;
+              发完 → S_MEM_WAIT
+S_MEM_WAIT:   mem_rsp_r = mem_rsp_v;
+              再 INSTALL / RESP</code></pre>
+        </div>
+      </div>
+<pre class="good"><code>typedef enum logic [3:0] {
+  S_IDLE, S_TAG, S_DECIDE, S_RD, S_RD_WAIT, S_WR, S_ALU,
+  S_EVICT, S_EVICT_WAIT, S_WB_ISSUE, S_TAG_ALLOC,
+  S_FILL_ISSUE, S_INSTALL, S_RESP, S_MEM_WAIT
+} state_e;  // 0..14</code></pre>
+    </div>
+
+    <div class="bug" id="b10">
+      <h3>Bug 10 · Case 15 WT posted 检查过早 + VP23 误报</h3>
+      <p class="meta"><span class="badge tb">TB</span><span class="badge sva">SVA</span> FAIL</p>
+      <p><strong>分析：</strong> PERSIST=WT 时 DDR 写是 posted（<code>need_rsp=0</code>）。测试在 store 返回 B 之后立刻看 <code>ddr_wr_cnt</code>，slave 事务可能还没记完。稍后 bypass 读已经能读到新值，说明数据路径没坏。VP23 用残留的 <code>hit_sec</code> 在非读状态下开火。</p>
+      <div class="pair">
+        <div class="side">
+          <h4>case 15 改后</h4>
+<pre class="good"><code>for (i = 0; i &lt; 2000 &amp;&amp; env.scb.ddr_wr_cnt &lt;= wr0; i++)
+  @(posedge rst_if.clk);
+if (env.scb.ddr_wr_cnt &lt;= wr0)
+  `uvm_error("VP15", "WT store never reached DDR");</code></pre>
+        </div>
+        <div class="side">
+          <h4>VP23 改后</h4>
+<pre class="good"><code>(state == S_RD || state == S_RD_WAIT ||
+ state == S_ALU)
+  |-&gt; use_valid[cur_sec];</code></pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="bug" id="b11">
+      <h3>Bug 11 · Case 17 跨扇区 8B 丢字节</h3>
+      <p class="meta"><span class="badge rtl">RTL</span><span class="badge tb">TB</span> FAIL　地址 <code>0x107C</code> size=3</p>
+      <p><strong>分析：</strong> 8 字节从 <code>0x107C</code> 跨过 <code>0x1080</code>：既跨 128B 扇区，也跨 32B beat（lane 从 0x1C 绕到 0x00）。旧 <code>pack_narrow</code> 用 <code>addr[4:0]+i</code> 不截 5 bit，≥32 的字节写丢。旧 split 按“第一个 beat 的 strobe 对半切”，后半扇区 strobe 全 0。VIP 默认还会把窄访问右对齐（非 wysiwyg）。</p>
+      <div class="diag">
+        <img class="flowimg" src="assets/debug/b18_cross.svg" alt="跨扇区跨 beat" />
+      </div>
+      <div class="pair">
+        <div class="side">
+          <h4>TB pack 改后</h4>
+<pre class="good"><code>for (i = 0; i &lt; nbytes; i++) begin
+  lane = 5'(addr[4:0] + i);   // 绕回 32B
+  beat[8*lane +: 8] = d[8*i +: 8];
+  strb[lane] = 1'b1;
+end</code></pre>
+        </div>
+        <div class="side">
+          <h4>RTL split 改后</h4>
+<pre class="good"><code>for (i = 0; i &lt; span; i++) begin
+  a = in_req.addr + i;
+  if (a[7] == in_req.addr[7])
+    c_s0[a[4:0]] = 1'b1;
+  else
+    c_s1[a[4:0]] = 1'b1;
+end</code></pre>
+        </div>
+      </div>
+<pre class="good"><code>p.wysiwyg_enable = 1;
+p.wysiwyg_enable.rand_mode(0);</code></pre>
+    </div>
+
+    <div class="bug" id="b12">
+      <h3>Bug 12 · Case 18 跨界原子被 VIP is_valid 打死</h3>
+      <p class="meta"><span class="badge tb">TB</span> FAIL→FATAL　再编译错误</p>
+      <div class="log">UVM_FATAL ... add_to_master_active
+TYPE(ATOMIC) ATOMICLOAD_ADD ADDR('h107c)
+Master Transaction is_valid check failed.
+
+Error-[SV-EEM-SRE] Scope resolution error
+llc_seq_lib.sv: llc_axi_master_xact::type_id::create
+Token 'llc_axi_master_xact' is not a class/package.</div>
+      <p><strong>分析：</strong> 按 AXI，原子地址必须按 size 对齐。对齐的 8B 访问永远跨不过 128B 边界，所以本 case <strong>必须打非法未对齐 ATOP</strong> 才能验证 DUT SLVERR。VIP 在入队前 <code>is_valid(silent=0)</code>，未对齐直接 FATAL，激励发不出去。</p>
+      <p>第一次写子类覆盖 <code>do_is_valid</code> 时，类定义在 sequence <strong>后面</strong>，<code>::type_id::create</code> 编译失败，回归一直跑旧 simv。VIP 自有 factory，只靠 <code>set_type_override</code> 不可靠，必须直接 create 子类。</p>
+      <div class="diag">
+        <img class="flowimg" src="assets/debug/b19_is_valid.svg" alt="is_valid 与类顺序" />
+      </div>
+      <div class="pair">
+        <div class="side">
+          <h4>必须放在 sequence 之前</h4>
+<pre class="good"><code>class llc_axi_master_xact
+    extends svt_axi_master_transaction;
+  virtual function bit is_valid(...);
+    if (xact_type==ATOMIC &amp;&amp; crosses_sector(...))
+      return 1'b1;
+    return super.is_valid(...);
+  endfunction
+  // do_is_valid：校验时临时对齐，返回前恢复 0x107C
+endclass
+class llc_vip_master_seq extends ...</code></pre>
+        </div>
+        <div class="side">
+          <h4>send_rw</h4>
+<pre class="good"><code>rand_addr = addr;
+if (do_atom &amp;&amp; crosses_sector(addr, size))
+  rand_addr = addr &amp; ~(bytes-1);  // 过约束
+req = llc_axi_master_xact::type_id::create(...);
+...
+req.randomize() with { addr == rand_addr; };
+req.addr = addr;   // 驱动仍用 0x107C</code></pre>
+        </div>
+      </div>
+      <p>DUT 侧 <code>llc_cross_split</code> 对 <code>is_cross &amp;&amp; atomic</code> 直接回 <code>AXI_SLVERR</code>，不进 bank。Case 18 通过后 <code>last_resp===2'b10</code>。</p>
+    </div>
+
+    <h2>8. 改动文件与最终结果</h2>
+    <table>
+      <thead><tr><th>文件</th><th>层</th><th>对应 Bug</th></tr></thead>
+      <tbody>
+        <tr><td><code>rtl/llc_cross_split.sv</code></td><td>RTL</td><td>C1, 11</td></tr>
+        <tr><td><code>rtl/llc_plru.sv</code></td><td>RTL</td><td>C4</td></tr>
+        <tr><td><code>rtl/llc_fp32_alu.sv</code></td><td>RTL</td><td>08</td></tr>
+        <tr><td><code>rtl/include/llc_pkg.sv</code></td><td>RTL</td><td>09 need_rsp</td></tr>
+        <tr><td><code>rtl/llc_axi_master.sv</code></td><td>RTL</td><td>09 posted</td></tr>
+        <tr><td><code>rtl/llc_bank.sv</code></td><td>RTL</td><td>09 S_MEM_WAIT</td></tr>
+        <tr><td><code>tb_axi_vip/env/llc_sva.sv</code></td><td>SVA</td><td>06, 07, 09, 10</td></tr>
+        <tr><td><code>tb_axi_vip/env/llc_env_cfg.sv</code></td><td>TB</td><td>C3, 03, 04, 11</td></tr>
+        <tr><td><code>tb_axi_vip/env/llc_svt_if_conn.sv</code></td><td>TB</td><td>01, 05</td></tr>
+        <tr><td><code>tb_axi_vip/env/llc_apb_agent.sv</code></td><td>TB</td><td>02</td></tr>
+        <tr><td><code>tb_axi_vip/seq/llc_seq_lib.sv</code></td><td>TB</td><td>C2, 07, 11, 12</td></tr>
+        <tr><td><code>tb_axi_vip/tests/llc_base_test.sv</code></td><td>TB</td><td>12 factory</td></tr>
+        <tr><td><code>tb_axi_vip/tests/llc_tests_10_20.sv</code></td><td>TB</td><td>10 等待 DDR</td></tr>
+        <tr><td><code>tb_axi_vip/Makefile</code></td><td>TB</td><td>C5, FSDB/KDB</td></tr>
+      </tbody>
+    </table>
+
+    <div class="ok">
+      24 case 全部 PASS（seed=1）。重跑：<code>source setup.sh && cd tb_axi_vip && make comp</code> 后逐个 <code>+UVM_TESTNAME=llc_test_XX_...</code>。<br/>
+      流程图 SVG：<code>docs/assets/debug/*.svg</code>。本页：<code>docs/10_debug_archive.html</code>。
+    </div>
+
+    <div class="note">同期还加了 FSDB dump（<code>make TEST=... FSDB=1 sim</code> / <code>make verdi</code>），那是功能增强，不是报错修复。</div>
+
+    <div class="pager" id="pager"></div>
+  </main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,75 @@
+2026-09-23 10:23:28.805207 (321938) main____ INFO    ----------------------------------------
+2026-09-23 10:23:28.805253 (321938) main____ INFO    Jasper version info
+2026-09-23 10:23:28.805258 (321938) main____ INFO      tool      : Jasper 2025.09
+2026-09-23 10:23:28.805262 (321938) main____ INFO      version   : 2025.09 FCS 64 bits
+2026-09-23 10:23:28.805265 (321938) main____ INFO      build date: 2025.09.26 12:59:20 UTC
+2026-09-23 10:23:28.805266 (321938) main____ INFO    ----------------------------------------
+2026-09-23 10:23:28.805268 (321938) main____ INFO    Runtime info:
+2026-09-23 10:23:28.805269 (321938) main____ INFO      platform  : Linux 6.18.33.2-microsoft-standard-WSL2 x86_64
+2026-09-23 10:23:28.805274 (321938) main____ INFO      hostname  : DESKTOP-ACC5DTS
+2026-09-23 10:23:28.805276 (321938) main____ INFO      pid       : 321938
+2026-09-23 10:23:28.805278 (321938) main____ INFO      arguments : '-style' 'windows'
+2026-09-23 10:23:28.805280 (321938) main____ INFO      locale    : UTF-8
+2026-09-23 10:23:28.805281 (321938) main____ INFO    ----------------------------------------
+2026-09-23 10:23:28.805282 (321938) main____ INFO    System resource limits info:
+2026-09-23 10:23:28.805284 (321938) main____ INFO      virtual memory: unlimited
+2026-09-23 10:23:28.805286 (321938) main____ INFO      cpu time      : unlimited
+2026-09-23 10:23:28.805289 (321938) main____ INFO      processes     : 63547
+2026-09-23 10:23:28.805293 (321938) main____ INFO      stack size    : 8388608 B
+2026-09-23 10:23:28.805296 (321938) main____ INFO      core file size: 0 B
+2026-09-23 10:23:28.805298 (321938) main____ INFO      open files    : 10240
+2026-09-23 10:23:28.805300 (321938) main____ INFO      file size     : unlimited
+2026-09-23 10:23:28.805301 (321938) main____ INFO    ----------------------------------------
+2026-09-23 10:23:28.805303 (321938) main____ INFO    Memory statistics:
+2026-09-23 10:23:28.805305 (321938) main____ INFO      total physical memory  : 16279192 kB
+2026-09-23 10:23:28.805307 (321938) main____ INFO      free physical memory   : 7702920 kB
+2026-09-23 10:23:28.805308 (321938) main____ INFO      committed address space: 9082348 kB
+2026-09-23 10:23:28.805309 (321938) main____ INFO    ----------------------------------------
+2026-09-23 10:23:28.805727 (321938) main____ INFO    Important environment variables:
+2026-09-23 10:23:28.805749 (321938) main____ INFO      CDS_LIC_FILE       : '5280@127.0.0.1'
+2026-09-23 10:23:28.805754 (321938) main____ INFO      CDS_LIC_ONLY       : '1'
+2026-09-23 10:23:28.805756 (321938) main____ INFO      DISPLAY            : ':0'
+2026-09-23 10:23:28.805758 (321938) main____ INFO      JASPER_CPU_CHECK   : '1'
+2026-09-23 10:23:28.805760 (321938) main____ INFO      JASPER_HOME        : '/opt/Cadence/jasper_2025.09'
+2026-09-23 10:23:28.805761 (321938) main____ INFO      JASPER_INSTALL_DIR : '/opt/Cadence/jasper_2025.09'
+2026-09-23 10:23:28.805763 (321938) main____ INFO      JASPER_KERNEL_CHECK: '0'
+2026-09-23 10:23:28.805765 (321938) main____ INFO      JASPER_OS_CHECK    : '1'
+2026-09-23 10:23:28.805766 (321938) main____ INFO      JASPER_PLATFORM    : 'Linux64'
+2026-09-23 10:23:28.805768 (321938) main____ INFO      LANG               : 'en_US.UTF-8'
+2026-09-23 10:23:28.805770 (321938) main____ INFO      LM_LICENSE_FILE    : '27000@DESKTOP-ACC5DTS'
+2026-09-23 10:23:28.805771 (321938) main____ INFO    ----------------------------------------
+2026-09-23 10:23:28.805831 (321938) lic_core INFO    Initializing license system ...
+2026-09-23 10:23:28.806799 (321949) lic_core INFO    [10:23:28.122241] Configured Lic search path (24.01-s003): 5280@127.0.0.1
+2026-09-23 10:23:28.812348 (321938) lic_core INFO    ... license system initialized.
+2026-09-23 10:23:28.812469 (321938) lic__man INFO    Claim 'main' for <ui>.
+2026-09-23 10:23:28.812493 (321938) lic_core INFO    (1) checking out 'jasper_interactive' ...
+2026-09-23 10:23:28.814700 (321938) lic_core INFO    ... (1) checkout succeeded
+2026-09-23 10:23:28.814736 (321938) lic__man INFO    Claim 'fpv' for <ui>.
+2026-09-23 10:23:28.814746 (321938) lic_core INFO    (2) checking out 'jasper_fpv' ...
+2026-09-23 10:23:28.815519 (321938) lic_core INFO    ... (2) checkout succeeded
+2026-09-23 10:23:28.815792 (321938) main____ INFO    Tool inactivity delay is 480000 ms.
+2026-09-23 10:23:28.816295 (321938) bridge__ INFO    Starting Jasper advanced job dispatch and management feature with id 'bridge_0' ...
+2026-09-23 10:23:28.819250 (321938) bridge__ INFO    Jasper advanced job dispatch and management feature started with id 'bridge_0'(pid: 321957)
+2026-09-23 10:23:28.879434 (321938) bridge__ ERROR   Unable to initialize Jasper advanced job dispatch and management feature, jg_bridge protocol failed.
+2026-09-23 10:23:29.213949 (321938) lic__man INFO    Claim 'fpv' for <ui>.
+2026-09-23 10:23:29.301336 (321938) lic__man INFO    Unclaim 'fpv' for <ui>.
+2026-09-23 10:23:29.301394 (321938) lic__man INFO    Claim 'fpv' for <ui>.
+2026-09-23 10:23:29.304482 (321938) session_ INFO    Starting analysis session with session id 'session_0' (launcher: <local>) ...
+2026-09-23 10:23:29.306484 (321938) session_ INFO    Analysis session with session id 'session_0' started (pid: 321965)
+2026-09-23 10:23:30.151437 (321938) session_ INFO    Analysis session 'session_0' connected to the console (host: 127.0.0.1:43454)
+2026-09-23 10:24:29.236366 (321949) lic_core INFO    [10:24:29.003408] periodic Lic check successful
+2026-09-23 10:24:29.236421 (321949) lic_core INFO      [10:24:29.003408] Feature usage summary:
+2026-09-23 10:24:29.236426 (321949) lic_core INFO      [10:24:29.016528]  jasper_fpv  
+2026-09-23 10:24:29.236427 (321949) lic_core INFO      [10:24:29.211951]   jasper_interactive  
+2026-09-23 10:31:39.176501 (321938) lic__man INFO    Entering idle state.
+2026-09-23 10:44:52.769416 (321938) lic__man INFO    Leaving idle state.
+2026-09-23 10:44:56.809761 (321938) main____ INFO    About to exit: requested from GUI
+2026-09-23 10:44:56.876966 (321938) session_ INFO    Analysis session 'session_0' disconnected.
+2026-09-23 10:44:56.881769 (321938) lic_core INFO    (1) checkin jasper_interactive
+2026-09-23 10:44:56.882061 (321938) lic_core INFO    (2) checkin jasper_fpv
+2026-09-23 10:44:56.882511 (321938) lic_core INFO    Lic Summary:
+2026-09-23 10:44:56.882534 (321938) lic_core INFO      [10:44:56.001376] cdslmd servers: 5280@127.0.0.1
+2026-09-23 10:44:56.882538 (321938) lic_core INFO      [10:44:56.001376] Feature usage summary:
+2026-09-23 10:44:56.882540 (321938) lic_core INFO      [10:44:56.016544]  jasper_fpv  
+2026-09-23 10:44:56.882541 (321938) lic_core INFO      [10:44:56.305855]   jasper_interactive  
+2026-09-23 10:44:56.889986 (321938) main____ INFO    Exiting with status 0.

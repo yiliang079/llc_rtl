@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 360" width="1000" height="360" role="img" aria-label="DDR deadlock">
+  <rect width="1000" height="360" fill="#fffcf6"/>
+  <style>
+    .t { font-family: Segoe UI, PingFang SC, Noto Sans SC, Microsoft YaHei, sans-serif; }
+    .m { font-family: Consolas, Sarasa Mono SC, monospace; }
+  </style>
+
+  <text x="20" y="28" font-size="15" font-weight="700" class="t">TIMEOUT 13/14/19/24：DDR 单 outstanding 死锁</text>
+  <rect x="40" y="60" width="280" height="90" rx="10" fill="#f8e6dc" stroke="#b5471a" stroke-width="1.5"/>
+  <text x="180.0" y="101.0" text-anchor="middle" font-size="14" font-weight="700" class="t">Bank FILL / WB</text>
+<text x="180.0" y="121.0" text-anchor="middle" font-size="12" fill="#5c564c" class="t">发 mem_cmd 后回 S_IDLE</text>
+  <rect x="360" y="60" width="280" height="90" rx="10" fill="#f7edd8" stroke="#8a6a3a" stroke-width="1.5"/>
+  <text x="500.0" y="101.0" text-anchor="middle" font-size="14" font-weight="700" class="t">AXI Master</text>
+<text x="500.0" y="121.0" text-anchor="middle" font-size="12" fill="#5c564c" class="t">M_B → M_RSP 等 bank 收 rsp</text>
+  <rect x="680" y="60" width="280" height="90" rx="10" fill="#f8d8d8" stroke="#b5471a" stroke-width="1.5"/>
+  <text x="820.0" y="101.0" text-anchor="middle" font-size="14" font-weight="700" class="t">Bank IDLE</text>
+<text x="820.0" y="121.0" text-anchor="middle" font-size="12" fill="#5c564c" class="t">又发下一笔 mem_cmd</text>
+  <line x1="320" y1="105" x2="360" y2="105" stroke="#b5471a" stroke-width="1.6"/>
+  <line x1="640" y1="105" x2="680" y2="105" stroke="#b5471a" stroke-width="1.6"/>
+  <text x="500" y="180" text-anchor="middle" font-size="13" fill="#b5471a" font-weight="700" class="t">master 占着 outstanding；bank 只在 IDLE 收 mem_rsp → 互锁</text>
+  <rect x="80" y="220" width="380" height="90" rx="10" fill="#e7f0ea" stroke="#1f4d3a" stroke-width="1.5"/>
+  <text x="270.0" y="261.0" text-anchor="middle" font-size="14" font-weight="700" class="t">修复 1 need_rsp=0</text>
+<text x="270.0" y="281.0" text-anchor="middle" font-size="12" fill="#5c564c" class="t">line WB / posted WT：M_B 直接 M_IDLE</text>
+  <rect x="540" y="220" width="380" height="90" rx="10" fill="#e7f0ea" stroke="#1f4d3a" stroke-width="1.5"/>
+  <text x="730.0" y="261.0" text-anchor="middle" font-size="14" font-weight="700" class="t">修复 2 S_MEM_WAIT</text>
+<text x="730.0" y="281.0" text-anchor="middle" font-size="12" fill="#5c564c" class="t">fill/IMM 发出后停 14，收完 rsp 再继续</text>
+
+</svg>

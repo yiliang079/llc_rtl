@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>21 增量 route_opt（SRAM 宏版）· LLC RTL</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">LLC RTL</div>
+    <h1>Last Level Cache</h1>
+    <div class="tag">AXI5 · PIPT · Sectored</div>
+    <nav id="nav"></nav>
+  </aside>
+  <main>
+    <div class="crumb">文档 / 综合 · TSMC SRAM 宏版</div>
+    <h1 class="page">21 增量 route_opt（SRAM 宏版）</h1>
+    <p class="lead">打开已经布完的 <code>llc_lib_tsram_route</code>，<strong>另拷</strong>成 <code>llc_lib_tsram_incr</code>，只再跑一刀 <code>route_opt</code> 收 setup。不做 place / CTS / 布时钟 / <code>final_opto</code>。第一次布线库和 GUI 都没动。</p>
+    <div class="jump">
+      <a href="#dash">看板</a>
+      <a href="#why">这一刀是什么</a>
+      <a href="#chg">变更</a>
+      <a href="#run">怎么跑</a>
+      <a href="#snap">快照</a>
+      <a href="#pt">PT 对照</a>
+      <a href="#dbg">问题与 debug</a>
+    </div>
+
+    <h2 id="dash">本次看板 · 2026-09-21 20:47</h2>
+    <p style="color:var(--muted);font-size:13px;margin:0 0 8px">ICC2 U-2022.12-SP5 · 墙钟 250 s · 报告 <code>syn/tsram/icc/reports/incr/</code> · 网表 <code>llc_top.incr.v</code>（不覆盖 19 的 routed.v）</p>
+    <div class="verdict" style="background:#fffbeb;border-color:#e0c86a" id="verdict">
+      <svg class="ico" viewBox="0 0 28 28" aria-hidden="true"><path d="M14 4l12 20H2L14 4z" fill="#6a5200"/><path d="M14 12v6" stroke="#fff4c8" stroke-width="2.2" stroke-linecap="round"/><circle cx="14" cy="21.2" r="1.2" fill="#fff4c8"/></svg>
+      <div>
+        <strong>ICC2 clk setup 收到 0.00 · PT 还剩 −0.01</strong>
+        <span>04 对上了 19 的 03（clk −0.02 / 6、hold −0.01 / 114）。
+        增量后 ICC2 clk 组 0 条违例；PT 同组 −0.01 / 6 条，最差已换成 ROB <code>buf_q → expect_seq</code>，不是 15 那条 ALU。
+        default −0.09 → −0.02（ICC2）/ −0.01（PT）仍打到宏 D[]。
+        DRC 2938 → 2661。GUI 仍开着 <code>llc_lib_tsram_route</code>。</span>
+      </div>
+    </div>
+    <div class="kpi-grid" id="kpis">
+      <div class="kpi pass"><div class="kpi-body"><div class="num">clk 0.00</div><div class="lab">ICC2 setup · 0 条（04 是 −0.02 / 6）</div></div></div>
+      <div class="kpi warn"><div class="kpi-body"><div class="num">PT −0.01</div><div class="lab">clk 组 6 条 · ROB，不是 ALU</div></div></div>
+      <div class="kpi warn"><div class="kpi-body"><div class="num">2661 DRC</div><div class="lab">04 check_routes 2938 · 0 open</div></div></div>
+      <div class="kpi pass"><div class="kpi-body"><div class="num">另拷库</div><div class="lab">llc_lib_tsram_incr · routed 没删</div></div></div>
+    </div>
+
+    <h2 id="why">这一刀是什么</h2>
+    <p>流程知识在 <a href="14_route.html#incr">14 增量 route_opt</a>。这里只记宏版实跑。</p>
+    <table>
+      <thead><tr><th></th><th>19 第一次布线</th><th>本页增量</th></tr></thead>
+      <tbody>
+        <tr><td>起点</td><td><code>llc_lib_tsram</code> → <code>llc_lib_tsram_route</code></td><td><code>llc_lib_tsram_route</code> → <code>llc_lib_tsram_incr</code></td></tr>
+        <tr><td>删谁</td><td>只删自己的 route 复本再从 CTS 拷</td><td><strong>不删</strong> <code>llc_lib_tsram_route</code></td></tr>
+        <tr><td>命令</td><td><code>route_clock</code> → <code>final_opto</code> → <code>route_opt</code></td><td>只有 <code>route_opt</code></td></tr>
+        <tr><td>产物</td><td><code>llc_top.routed.v</code> + SPEF</td><td><code>llc_top.incr.v</code> + incr SPEF</td></tr>
+        <tr><td>PT</td><td><a href="20_pt_tsram.html">20</a> clk −0.03</td><td><code>syn/tsram/pt/reports_incr/</code>，不覆盖 20</td></tr>
+      </tbody>
+    </table>
+    <div class="note"><code>bash syn/scripts/run_tsram_route.sh</code> 开头会 <code>rm -rf llc_lib_tsram_route</code>。GUI 正在看这份，也绝不能重跑。</div>
+
+    <h2 id="chg">变更</h2>
+    <ul>
+      <li><code>syn/icc/run_incr_route.tcl</code> + <code>run_tsram_incr_route.tcl</code>：快照 04/05，写出 incr 网表/SPEF。16 颗宏再钉一次 <code>dont_touch</code>。不开 <code>final_opto</code>。</li>
+      <li><code>syn/scripts/run_tsram_incr_route.sh</code>：拷库、去 lock、tee <code>syn/tsram/logs/incr_route.log</code>。</li>
+      <li><code>syn/scripts/run_tsram_incr_pt.sh</code>：读 incr SPEF，报告进 <code>reports_incr</code>，SDF 进 <code>netlist_incr</code>。</li>
+      <li>黑盒平行入口 <code>bash syn/scripts/run_incr_route.sh</code>（本次没跑，保住 14/15 数字）。</li>
+      <li>GUI：<code>bash syn/scripts/open_icc2_gui.sh tsram_incr</code> 看增量库；当时那扇窗仍是 routed。</li>
+    </ul>
+
+    <h2 id="run">怎么跑</h2>
+    <pre><code>bash syn/scripts/run_tsram_incr_route.sh
+bash syn/scripts/run_tsram_incr_pt.sh</code></pre>
+    <p>日志 <code>syn/tsram/logs/incr_route.log</code>、<code>syn/tsram/logs/pt_incr.log</code>。搜 <code>ICC2: snapshot</code>、<code>Ending 'route_opt</code>、<code>Incr route_opt done</code>。</p>
+
+    <h2 id="snap">两张快照</h2>
+    <table>
+      <thead><tr><th></th><th>04 pre-incr（应对 19 的 03）</th><th>05 incr · 20:47</th></tr></thead>
+      <tbody>
+        <tr><td>clk setup</td><td>−0.02 / 6 · TNS −0.09</td><td><strong>0.00 / 0</strong></td></tr>
+        <tr><td>default setup</td><td>−0.09 / 512 · TNS −35.0</td><td>−0.02 / 400 · TNS −4.55</td></tr>
+        <tr><td>hold（clk 组）</td><td>−0.01 / 114</td><td>−0.00 / 21</td></tr>
+        <tr><td>面积 µm²</td><td>123 088</td><td>123 331（+243，多 389 个叶）</td></tr>
+        <tr><td>Buf/Inv</td><td>34 630</td><td>35 019</td></tr>
+        <tr><td>宏</td><td>16</td><td>16</td></tr>
+        <tr><td>skew TT</td><td>0.22 ns（与 18/19 同级）</td><td>0.22 ns · 10 级 · 1055 buf · 19872 sink</td></tr>
+      </tbody>
+    </table>
+    <p>04 对上了 19：同一份 routed 块，没有误开 CTS 库。clk 组在 ICC2 里清零；default 仍是 <code>beat_old_reg</code> → 宏 <code>D[]</code>（unknown），TNS 从 −35 收到 −4.6。</p>
+
+    <h2 id="pt">PT 对照（不覆盖 20）</h2>
+    <p>读 <code>llc_top.incr.v</code> + incr SPEF。报告 <code>syn/tsram/pt/reports_incr/</code>，SDF <code>syn/tsram/pt/netlist_incr/</code>。</p>
+    <table>
+      <thead><tr><th></th><th>20 第一次 routed</th><th>本页 incr</th></tr></thead>
+      <tbody>
+        <tr><td>TT clk setup</td><td>−0.03 / 8 · 路径 2.08 ns</td><td>−0.01 / 6 · 路径 2.05 ns</td></tr>
+        <tr><td>TT default</td><td>−0.08 / 506 · 宏 D[]</td><td>−0.01 / 256 · 仍是宏 D[20]</td></tr>
+        <tr><td>FF hold</td><td>−0.02 / 1082</td><td>−0.02 / 1091</td></tr>
+        <tr><td>clk 组最差</td><td>ALU 锥附近</td><td><code>u_rob/buf_q_reg_1__id__1_</code> → <code>expect_seq_reg_14__3_</code></td></tr>
+        <tr><td>max_tran（TT）</td><td>8426</td><td>1822</td></tr>
+        <tr><td>UITE-217</td><td>3376</td><td>每角仍约 3376（log 两角合计 6752）</td></tr>
+      </tbody>
+    </table>
+    <p>ICC2 把 clk 组报到 0.00，PT 还留 10 ps：同一条 ROB 路径、同一份 uncertainty 0.10，引擎差几个 ps 正常。不要为这 10 ps 再插 delay。default / UITE-217 要等 SRAM <code>.db</code>。</p>
+
+    <h2 id="dbg">问题与 debug</h2>
+    <table>
+      <thead><tr><th>现象</th><th>原因</th><th>处理</th></tr></thead>
+      <tbody>
+        <tr><td>GUI 锁着 <code>llc_lib_tsram_route</code></td><td>正在看 19 的版图</td><td>只拷 <code>llc_lib_tsram_incr</code> 并去 lock。源库 lock 时间仍是 20:17。没杀 GUI</td></tr>
+        <tr><td>04 DRC 2938 vs 19 的 2866</td><td><code>check_routes</code> 和当时 log 的 DRC-SUMMARY 计数不完全同一套</td><td>04 用本次 check_routes 作对照；05 末 2661、0 open</td></tr>
+        <tr><td>opt 中途 Short 冲到 9568</td><td>size-up / 局部拆线时短暂违例</td><td>ECO route 收回到 Short 598，总 DRC 2661。不是又铺了一遍芯片</td></tr>
+        <tr><td><code>report_route_drc</code> CMD-005</td><td>本机 ICC2 没有这条（19 也这样）</td><td>看 log 里 DRC-SUMMARY / Total number of DRCs</td></tr>
+        <tr><td>不跑 <code>final_opto</code></td><td>再插 delay 会打 setup</td><td>hold 仍从 −0.01/114 收到 −0.00/21，没恶化</td></tr>
+        <tr><td>default 组仍到宏 D[]</td><td>没有 Liberty 弧，终点 unknown</td><td>本刀目标是 clk 组 FF 路径。宏脚要等 lc_shell</td></tr>
+        <tr><td>PT clk −0.01 vs ICC2 0.00</td><td>抽取/库表差几个 ps</td><td>最差已是 ROB，不是 ALU。不必再跑一刀 incr</td></tr>
+        <tr><td>PT-063 / FLT-005</td><td>和 20 相同：没 lc_shell；pin 没有 <code>name</code></td><td>忽略；反标仍套不上</td></tr>
+      </tbody>
+    </table>
+    <div class="ok">记住：<code>run_tsram_route.sh</code> 会毁掉 routed 块；增量必须另拷 <code>llc_lib_tsram_incr</code>。incr 网表和 20 的 PT 报告分开存。clk 组这一刀已经收到 PT −0.01，下一件不是再 <code>route_opt</code>。</div>
+    <div class="pager" id="pager"></div>
+  </main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>01 总体架构 · LLC RTL</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">LLC RTL</div>
+    <h1>Last Level Cache</h1>
+    <div class="tag">AXI5 · PIPT · Sectored</div>
+    <nav id="nav"></nav>
+  </aside>
+  <main>
+    <div class="crumb">文档 / 设计</div>
+    <h1 class="page">01 总体架构</h1>
+    <p class="lead">LLC 是片上最后一级缓存：命中由本模块返回；缺失按 128B sector 向 DDR 填充。下一级不再有 cache。没接触过 cache 的先看 <a href="00_why.html">00</a>。</p>
+
+    <h2>1. 在系统中的位置</h2>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 720 420" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="LLC 在 SoC 中的位置">
+        <rect width="720" height="420" fill="#fffcf6"/>
+        <defs>
+          <marker id="a1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#1c1915"/></marker>
+        </defs>
+        <rect x="160" y="16" width="400" height="70" rx="10" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="360" y="46" text-anchor="middle" font-size="16" font-weight="700" font-family="Segoe UI, PingFang SC, sans-serif">CPU / NPU / DMA</text>
+        <text x="360" y="68" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">片上主机 / 互连</text>
+        <line x1="360" y1="86" x2="360" y2="128" stroke="#1c1915" stroke-width="1.6" marker-end="url(#a1)"/>
+        <text x="380" y="114" font-size="12" fill="#5c564c" font-family="Consolas, monospace">AXI5 slave</text>
+        <rect x="160" y="132" width="400" height="96" rx="10" fill="#f8e6dc" stroke="#b5471a" stroke-width="1.8"/>
+        <text x="360" y="174" text-anchor="middle" font-size="18" font-weight="700" font-family="Segoe UI, PingFang SC, sans-serif">LLC</text>
+        <text x="360" y="198" text-anchor="middle" font-size="13" fill="#5c564c" font-family="Segoe UI, sans-serif">Last Level Cache · 本 IP</text>
+        <text x="360" y="216" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Consolas, monospace">llc_top</text>
+        <line x1="360" y1="228" x2="360" y2="270" stroke="#1c1915" stroke-width="1.6" marker-end="url(#a1)"/>
+        <text x="380" y="256" font-size="12" fill="#5c564c" font-family="Consolas, monospace">AXI5 master</text>
+        <rect x="160" y="274" width="400" height="70" rx="10" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="360" y="304" text-anchor="middle" font-size="16" font-weight="700" font-family="Segoe UI, PingFang SC, sans-serif">DDR PHY / 内存控制器</text>
+        <text x="360" y="326" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">下级不再有 cache</text>
+        <text x="360" y="392" text-anchor="middle" font-size="13" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">命中由 LLC 返回；缺失按 128B sector 向 DDR 填充</text>
+      </svg>
+    </div>
+
+    <h2>2. 设计目标</h2>
+    <p>五条选择的白话、图和「没有它会怎样」写在 <a href="00_why.html">00 设计目标</a>。这里只留对照：</p>
+    <ul>
+      <li><strong>高带宽</strong>：多 bank 并行；line 交错使连续访问打到不同 bank。</li>
+      <li><strong>少浪费</strong>：sectored cache，miss 只填 128B，对齐典型 DDR burst。</li>
+      <li><strong>256B line</strong>：同一 DRAM row 上的空间局部性更好，利于 row-buffer 命中。</li>
+      <li><strong>正确性</strong>：PIPT 无别名；同 AXI ID 保序；跨 sector/line 访问由硬件拆分。</li>
+      <li><strong>加速</strong>：AXI5 整数原子 + FP32 原子在 cache 内完成 RMW，不必把 RMW 软件拆到 DDR。</li>
+    </ul>
+
+    <h2>3. 顶层数据通路</h2>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 1040 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="LLC 顶层数据通路">
+        <rect width="1040" height="430" fill="#fffcf6"/>
+        <defs>
+          <marker id="d1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#1c1915"/></marker>
+          <marker id="d2" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#1f4d3a"/></marker>
+        </defs>
+        <rect x="20" y="28" width="180" height="78" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="110" y="58" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, PingFang SC, sans-serif">AXI5 Slave</text>
+        <text x="110" y="78" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">cores → LLC</text>
+        <rect x="240" y="28" width="180" height="78" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="330" y="58" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, PingFang SC, sans-serif">Cross-split</text>
+        <text x="330" y="78" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">跨 sector / line 拆分</text>
+        <rect x="460" y="28" width="180" height="78" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="550" y="58" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, PingFang SC, sans-serif">Bank FIFOs</text>
+        <text x="550" y="78" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">每 bank 一队列</text>
+        <rect x="680" y="16" width="340" height="102" rx="10" fill="#f8e6dc" stroke="#b5471a" stroke-width="1.6"/>
+        <text x="850" y="48" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, PingFang SC, sans-serif">Banks ×4</text>
+        <text x="850" y="70" text-anchor="middle" font-size="12" fill="#5c564c" font-family="Segoe UI, sans-serif">16-way · 512KB / bank</text>
+        <text x="850" y="90" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">tag · data · MSHR · PLRU</text>
+        <line x1="200" y1="67" x2="236" y2="67" stroke="#1c1915" stroke-width="1.5" marker-end="url(#d1)"/>
+        <line x1="420" y1="67" x2="456" y2="67" stroke="#1c1915" stroke-width="1.5" marker-end="url(#d1)"/>
+        <line x1="640" y1="67" x2="676" y2="67" stroke="#1c1915" stroke-width="1.5" marker-end="url(#d1)"/>
+        <rect x="20" y="160" width="180" height="70" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="110" y="188" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, PingFang SC, sans-serif">ID Reorder</text>
+        <text x="110" y="208" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">同 ID 按 seq 弹出</text>
+        <rect x="240" y="160" width="180" height="70" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="330" y="188" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, PingFang SC, sans-serif">resp mux</text>
+        <text x="330" y="208" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">hit / fill 完成</text>
+        <line x1="680" y1="118" x2="330" y2="156" stroke="#4a5a8a" stroke-width="1.4" marker-end="url(#d1)"/>
+        <line x1="240" y1="195" x2="204" y2="195" stroke="#4a5a8a" stroke-width="1.4" marker-end="url(#d1)"/>
+        <line x1="110" y1="160" x2="110" y2="110" stroke="#4a5a8a" stroke-width="1.4" marker-end="url(#d1)"/>
+        <text x="124" y="140" font-size="11" fill="#5c564c" font-family="Consolas, monospace">B / R → host</text>
+        <rect x="680" y="196" width="340" height="70" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="850" y="226" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, PingFang SC, sans-serif">mem_arb</text>
+        <text x="850" y="246" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">WB &gt; demand &gt; lightest</text>
+        <line x1="850" y1="118" x2="850" y2="192" stroke="#1f4d3a" stroke-width="1.5" marker-end="url(#d2)"/>
+        <rect x="680" y="300" width="340" height="70" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="850" y="330" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, PingFang SC, sans-serif">AXI5 Master</text>
+        <text x="850" y="350" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">DDR · fill 128B / WB 128B·256B / 单拍</text>
+        <line x1="850" y1="266" x2="850" y2="296" stroke="#1f4d3a" stroke-width="1.5" marker-end="url(#d2)"/>
+        <rect x="20" y="300" width="400" height="70" rx="8" fill="#efe8d8" stroke="#6a5a3a"/>
+        <text x="220" y="330" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, PingFang SC, sans-serif">APB CSR</text>
+        <text x="220" y="350" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Segoe UI, sans-serif">Persistence / Buffer / QoS · 与数据通路并行</text>
+        <text x="20" y="408" font-size="12" fill="#5c564c" font-family="Segoe UI, PingFang SC, sans-serif">请求从左到右进 bank；响应经 reorder 回主机；缺失/写回向下走 DDR。</text>
+      </svg>
+    </div>
+
+    <h2>4. 模块清单</h2>
+    <table>
+      <thead><tr><th>模块</th><th>作用</th></tr></thead>
+      <tbody>
+        <tr><td><code>llc_top</code></td><td>顶层连接</td></tr>
+        <tr><td><code>llc_axi_slave</code></td><td>前端 AXI5：burst 拆 beat、ATOP/USER 解码、B/R 组装</td></tr>
+        <tr><td><code>llc_cross_split</code></td><td>单 beat 跨越 128B/256B 时拆成两次访问并合并</td></tr>
+        <tr><td><code>llc_id_reorder</code></td><td>按 {ID, seq} 恢复同 ID 响应序</td></tr>
+        <tr><td><code>llc_bank</code></td><td>单 bank：tag/data、<a href="02_microarchitecture.html#mshr">MSHR</a>、替换、填充/写回</td></tr>
+        <tr><td><code>llc_tag_array</code> / <code>llc_data_array</code></td><td>目录与数据</td></tr>
+        <tr><td><code>llc_plru</code></td><td>树形伪 LRU</td></tr>
+        <tr><td><code>llc_atomic_alu</code> / <code>llc_fp32_alu</code></td><td>整数 / FP32 原子（电路与关键路径见 <a href="05b_alu.html">05b</a>）</td></tr>
+        <tr><td><code>llc_mem_arb</code></td><td>DDR 命令仲裁（WB &gt; demand &gt; lightest）</td></tr>
+        <tr><td><code>llc_axi_master</code></td><td>后端 AXI5：128B/256B/单 beat</td></tr>
+        <tr><td><code>llc_csr</code></td><td>APB3 编程接口</td></tr>
+        <tr><td><code>llc_fifo</code> / <code>llc_rr_arb</code> / <code>llc_sram_1rw</code></td><td>通用原语</td></tr>
+      </tbody>
+    </table>
+
+    <h2>5. 一致性模型</h2>
+    <ul>
+      <li><strong>PIPT</strong>：index 与 tag 均来自物理地址，无虚拟别名，无需进程切换时 flush LLC。</li>
+      <li>多主机共享同一物理线：只要互连对同一地址的写可见序符合 AXI，LLC 按物理行保存一份数据即可共享。</li>
+      <li>LLC <strong>不实现</strong> ACE snoop 目录；默认假设前端互连已是点到点或由上层维护 I/O 一致性。若接入 ACE，需在本 IP 外增加 snoop 过滤器。</li>
+    </ul>
+
+    <h2>6. 写策略</h2>
+    <table>
+      <thead><tr><th>Persistence</th><th>行为</th></tr></thead>
+      <tbody>
+        <tr><td><code>00</code> Write-back</td><td>脏 sector 仅在替换或软件要求时写回</td></tr>
+        <tr><td><code>01</code> Write-through</td><td>每次 store/原子写额外发单 beat 到 DDR</td></tr>
+        <tr><td><code>10</code> Immediate</td><td>同 WT，但 BRESP 等到 DDR 写完成（持久内存语义）</td></tr>
+      </tbody>
+    </table>
+    <p>脏粒度是 <strong>sector</strong>：可只写回 128B，两扇区都脏时可合并为 256B 写回以减少 DDR 命令。</p>
+
+    <h2>7. Buffer Mode</h2>
+    <table>
+      <thead><tr><th>编码</th><th>模式</th><th>行为</th></tr></thead>
+      <tbody>
+        <tr><td><code>00</code></td><td>Normal</td><td>标准分配 + sector fill</td></tr>
+        <tr><td><code>01</code></td><td>Bypass</td><td>不查找/不分配，beat 直通 DDR</td></tr>
+        <tr><td><code>10</code></td><td>Write-buffer</td><td>写缺失不填 DDR，只写入并置 Valid/Dirty（其余字节未定义为旧数据）</td></tr>
+      </tbody>
+    </table>
+    <p>Bypass 前软件应保证无需要的脏数据，或先切 Write-through 排空。</p>
+
+    <h2>8. 容量公式</h2>
+    <div class="diag">
+      <svg class="arch" viewBox="0 0 900 140" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="容量公式">
+        <rect width="900" height="140" fill="#fffcf6"/>
+        <rect x="20" y="24" width="200" height="64" rx="8" fill="#f8e6dc" stroke="#b5471a"/>
+        <text x="120" y="50" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">Bank 512KB</text>
+        <text x="120" y="70" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">× NUM_BANKS</text>
+        <rect x="250" y="24" width="200" height="64" rx="8" fill="#f7edd8" stroke="#8a6a3a"/>
+        <text x="350" y="50" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">Line 256B</text>
+        <text x="350" y="70" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">2 × 128B sector</text>
+        <rect x="480" y="24" width="180" height="64" rx="8" fill="#e8ebf4" stroke="#4a5a8a"/>
+        <text x="570" y="50" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">16-way</text>
+        <text x="570" y="70" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">128 sets / bank</text>
+        <rect x="690" y="24" width="190" height="64" rx="8" fill="#e7f0ea" stroke="#1f4d3a"/>
+        <text x="785" y="50" text-anchor="middle" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">默认 2MB</text>
+        <text x="785" y="70" text-anchor="middle" font-size="11" fill="#5c564c" font-family="Consolas, monospace">4 × 512KB</text>
+        <text x="20" y="116" font-size="12" fill="#5c564c" font-family="Consolas, monospace">NUM_SETS = BANK_BYTES / (LINE_BYTES × NUM_WAYS) = 128</text>
+      </svg>
+    </div>
+    <div class="pager" id="pager"></div>
+  </main>
+</div>
+<script src="assets/nav.js"></script>
+</body>
+</html>
