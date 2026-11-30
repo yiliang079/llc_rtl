@@ -1,4 +1,4 @@
-﻿# Last-Level Cache (LLC) RTL — SystemVerilog, AXI5, RTL-to-GDS
+﻿# Last-Level Cache (LLC) RTL — SystemVerilog, AXI5, RTL to placed-and-routed netlist
 
 A last-level cache sitting between an AXI5 slave port and an AXI5 DDR master, taken by
 one person from architecture down to placed-and-routed netlist.
@@ -11,16 +11,20 @@ one person from architecture down to placed-and-routed netlist.
 - AXI5 atomics including FP32 FADD/FMIN/FMAX, same-ID ordering, cross-cacheline transactions
 - QoS-weighted linefill priority, persistence levels, buffer mode, all configurable over APB
 
-**Implementation results (TSMC 28 nm, tt/0.9 V/25 C)**
-- Design Compiler: 65.6 k um^2 cell area, 82 k cells, 20 k flip-flops
-- Setup timing closed at 500 MHz (2.0 ns clock, worst slack 0.00 ns); hold fixed after CTS
-- ICC2 place-and-route completed; PrimeTime sign-off STA
+**Implementation results (28 nm library, tt/0.9 V/25 C)**
+- Design Compiler: 65.6 k µm² of control logic (SRAM macros excluded), 82 k cells, 20 k flip-flops
+- Setup closed at 500 MHz (2.0 ns clock, worst slack 0.00 ns) in pre-layout synthesis
+- Post-route ICC2 reports at the same clock: setup -0.01 ns, hold -0.14 ns — not closed
+- ICC2 place-and-route completed to a routed netlist with SPEF extraction; no GDS stream-out,
+  DRC or LVS
+- Timing was read from Design Compiler and ICC2 reports; PrimeTime was not used for sign-off
 
 **Flow**
 - Verification: UVM testbench on a Synopsys AXI VIP (24 directed/random cases), plus a
   Verilator smoke build that needs no commercial simulator
 - Lint: SpyGlass (RTL lint + CDC) and VCS `vlogan` elaboration
-- Synthesis: Design Compiler with SRAM black boxes; STA: PrimeTime; P&R: ICC2
+- Synthesis: Design Compiler with SRAM black boxes; STA: Design Compiler and ICC2 timing
+  reports; P&R: ICC2
 - Full documentation (architecture, microarchitecture, verification plan, synthesis) in `docs/`
 
 ---
